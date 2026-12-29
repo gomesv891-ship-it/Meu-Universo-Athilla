@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -93,22 +94,29 @@ fun SettingsNotificationsSection(
     babyName: String,
     settings: AppSettings,
     status: NotificationScheduleStatus,
+    playingSound: NotificationSoundOption?,
     medicationReminders: List<MedicationReminderEntity>,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRefreshNotifications: () -> Unit,
     onSendTestNotification: (NotificationCategory) -> Result<Unit>,
-    onPreviewSound: (NotificationSoundOption) -> Boolean,
+    onPreviewSound: (NotificationSoundOption) -> com.example.notifications.SoundPreviewResult,
     onStopSoundPreview: () -> Unit,
     onSaveMedicationReminder: (MedicationReminderEntity) -> Unit,
     onDeleteMedicationReminder: (MedicationReminderEntity) -> Unit
 ) {
     val context = LocalContext.current
     var feedbackBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var audioFeedbackBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showTimeDialog by remember { mutableStateOf(false) }
     var showSoundDialogForCategory by remember { mutableStateOf<NotificationCategory?>(null) }
     var showGlobalSoundDialog by remember { mutableStateOf(false) }
     var showMedicationDialog by remember { mutableStateOf(false) }
     var editingMedication by remember { mutableStateOf<MedicationReminderEntity?>(null) }
+
+    fun handlePreview(option: NotificationSoundOption) {
+        val result = onPreviewSound(option)
+        audioFeedbackBanner = (result.started && !result.deviceVolumeZero) to result.message
+    }
 
     DisposableEffect(Unit) {
         onDispose { onStopSoundPreview() }
@@ -406,16 +414,38 @@ fun SettingsNotificationsSection(
                                 color = InkNavyDark
                             )
                         }
+                        val isPlayingGlobal = playingSound == settings.globalSound
                         IconButton(
-                            onClick = { onPreviewSound(settings.globalSound) },
+                            onClick = { handlePreview(settings.globalSound) },
                             modifier = Modifier.testTag("preview_global_sound_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Ouvir prévia do som",
-                                tint = NightRoyal
+                                imageVector = if (isPlayingGlobal) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlayingGlobal) "Parar prévia do som" else "Ouvir prévia do som",
+                                tint = if (isPlayingGlobal) SoftDanger else NightRoyal
                             )
                         }
+                    }
+                }
+
+                // Live audio playback status banner
+                val activePlaybackText = when {
+                    playingSound != null -> true to "Reproduzindo agora: ${playingSound.label}..."
+                    else -> audioFeedbackBanner
+                }
+                activePlaybackText?.let { (ok, msg) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ok) SoftSuccessContainer else SoftWarningContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (ok) SoftSuccess else SoftWarning,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
 
@@ -433,6 +463,7 @@ fun SettingsNotificationsSection(
                         NotificationCategory.MEDICATIONS -> settings.medicationsSound != null
                         NotificationCategory.SPECIAL_DATES -> settings.specialDatesSound != null
                     }
+                    val isPlayingCat = playingSound == effective
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -449,11 +480,11 @@ fun SettingsNotificationsSection(
                                 color = InkNavyMuted
                             )
                         }
-                        IconButton(onClick = { onPreviewSound(effective) }) {
+                        IconButton(onClick = { handlePreview(effective) }) {
                             Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Ouvir som de ${cat.title}",
-                                tint = NightRoyal
+                                imageVector = if (isPlayingCat) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlayingCat) "Parar som de ${cat.title}" else "Ouvir som de ${cat.title}",
+                                tint = if (isPlayingCat) SoftDanger else NightRoyal
                             )
                         }
                     }
@@ -623,8 +654,13 @@ fun SettingsNotificationsSection(
         SoundPickerDialog(
             title = "Som principal das notificações",
             selected = settings.globalSound,
+            playingSound = playingSound,
             allowFollowGlobal = false,
-            onPreview = onPreviewSound,
+            onPreview = { option ->
+                val result = onPreviewSound(option)
+                audioFeedbackBanner = (result.started && !result.deviceVolumeZero) to result.message
+                result
+            },
             onDismiss = {
                 onStopSoundPreview()
                 showGlobalSoundDialog = false
@@ -649,8 +685,13 @@ fun SettingsNotificationsSection(
         SoundPickerDialog(
             title = "Som para ${category.title}",
             selected = currentOverride,
+            playingSound = playingSound,
             allowFollowGlobal = true,
-            onPreview = { option -> onPreviewSound(option) },
+            onPreview = { option ->
+                val result = onPreviewSound(option)
+                audioFeedbackBanner = (result.started && !result.deviceVolumeZero) to result.message
+                result
+            },
             onDismiss = {
                 onStopSoundPreview()
                 showSoundDialogForCategory = null
@@ -723,11 +764,14 @@ fun SettingsToggleRow(
 private fun SoundPickerDialog(
     title: String,
     selected: NotificationSoundOption?,
+    playingSound: NotificationSoundOption?,
     allowFollowGlobal: Boolean,
-    onPreview: (NotificationSoundOption) -> Boolean,
+    onPreview: (NotificationSoundOption) -> com.example.notifications.SoundPreviewResult,
     onDismiss: () -> Unit,
     onSelect: (NotificationSoundOption?) -> Unit
 ) {
+    var dialogAudioStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CardMidPearl,
@@ -735,12 +779,45 @@ private fun SoundPickerDialog(
         title = { Text(title, style = MaterialTheme.typography.titleLarge, color = InkNavyDark) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val activeStatus = when {
+                    playingSound != null -> true to "Tocando agora: ${playingSound.label}"
+                    dialogAudioStatus != null -> dialogAudioStatus
+                    else -> null
+                }
+                activeStatus?.let { (ok, msg) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ok) SoftSuccessContainer else SoftWarningContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (playingSound != null) Icons.Rounded.GraphicEq else Icons.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = if (ok) SoftSuccess else SoftWarning,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (ok) SoftSuccess else SoftWarning
+                            )
+                        }
+                    }
+                }
                 if (allowFollowGlobal) {
                     SoundOptionRow(
                         label = "Seguir som principal",
                         subtitle = "Usa o toque definido como padrão no Athilla",
                         isSelected = selected == null,
+                        isPlaying = false,
                         showPreview = false,
+                        testTag = "sound_option_follow_global",
                         onSelect = { onSelect(null) },
                         onPreview = {}
                     )
@@ -750,9 +827,14 @@ private fun SoundPickerDialog(
                         label = option.label,
                         subtitle = option.subtitle,
                         isSelected = selected == option,
+                        isPlaying = playingSound == option,
                         showPreview = option != NotificationSoundOption.SILENT,
+                        testTag = "sound_option_${option.id}",
                         onSelect = { onSelect(option) },
-                        onPreview = { onPreview(option) }
+                        onPreview = {
+                            val res = onPreview(option)
+                            dialogAudioStatus = (res.started && !res.deviceVolumeZero) to res.message
+                        }
                     )
                 }
             }
@@ -768,19 +850,22 @@ private fun SoundOptionRow(
     label: String,
     subtitle: String,
     isSelected: Boolean,
+    isPlaying: Boolean,
     showPreview: Boolean,
+    testTag: String,
     onSelect: () -> Unit,
     onPreview: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) CardTopIce else Color.White.copy(alpha = 0.7f),
+        color = if (isSelected || isPlaying) CardTopIce else Color.White.copy(alpha = 0.7f),
         border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) GoldRich else CardDividerBlue.copy(alpha = 0.4f)
+            width = if (isSelected || isPlaying) 1.5.dp else 1.dp,
+            color = if (isSelected || isPlaying) GoldRich else CardDividerBlue.copy(alpha = 0.4f)
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .testTag(testTag)
             .clickable(onClick = onSelect)
     ) {
         Row(
@@ -798,14 +883,22 @@ private fun SoundOptionRow(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = InkNavyMuted)
+                Text(
+                    text = if (isPlaying) "Reproduzindo agora..." else subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isPlaying) NightRoyal else InkNavyMuted,
+                    fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Normal
+                )
             }
             if (showPreview) {
-                IconButton(onClick = onPreview) {
+                IconButton(
+                    onClick = onPreview,
+                    modifier = Modifier.testTag("${testTag}_play")
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Pré-visualizar $label",
-                        tint = NightRoyal
+                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Parar $label" else "Pré-visualizar $label",
+                        tint = if (isPlaying) GoldRich else NightRoyal
                     )
                 }
             }

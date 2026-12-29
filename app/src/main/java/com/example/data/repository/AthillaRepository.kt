@@ -8,9 +8,12 @@ import com.example.data.local.DiaryEntryEntity
 import com.example.data.local.DiaryMonthCoverEntity
 import com.example.data.local.GrowthRecordEntity
 import com.example.data.local.HealthRecordEntity
+import com.example.data.local.HomeInventoryEntity
 import com.example.data.local.MilestoneEntity
+import com.example.data.local.PurchaseHistoryEntity
 import com.example.data.local.RoutineRecordEntity
 import com.example.data.local.SavingsTransactionEntity
+import com.example.data.local.ShoppingItemEntity
 import com.example.data.local.VaccineEntity
 import com.example.data.local.defaultBirthDateMillis
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +37,9 @@ class AthillaRepository(val db: AthillaDatabase) {
     val savingsTransactions: Flow<List<SavingsTransactionEntity>> = db.savingsDao().observeAll()
     val medicationReminders: Flow<List<com.example.data.local.MedicationReminderEntity>> =
         db.medicationReminderDao().observeAll()
+    val shoppingItems: Flow<List<ShoppingItemEntity>> = db.shoppingItemDao().observeAll()
+    val homeInventory: Flow<List<HomeInventoryEntity>> = db.homeInventoryDao().observeAll()
+    val purchaseHistory: Flow<List<PurchaseHistoryEntity>> = db.purchaseHistoryDao().observeAll()
 
     suspend fun ensureDefaultsInitialized() {
         val profile = db.babyProfileDao().getProfileOnce()
@@ -84,6 +90,151 @@ class AthillaRepository(val db: AthillaDatabase) {
 
     suspend fun deleteMedicationReminder(reminder: com.example.data.local.MedicationReminderEntity) =
         db.medicationReminderDao().delete(reminder)
+
+    // --- Compras (Lista de Compras, Estoque em Casa, Histórico e Reposição) ---
+    suspend fun saveShoppingItem(item: ShoppingItemEntity): Long = db.shoppingItemDao().upsert(item)
+    suspend fun deleteShoppingItem(item: ShoppingItemEntity) = db.shoppingItemDao().delete(item)
+
+    suspend fun saveInventoryItem(item: HomeInventoryEntity): Long =
+        db.homeInventoryDao().upsert(item.copy(updatedAtMillis = System.currentTimeMillis()))
+
+    suspend fun deleteInventoryItem(item: HomeInventoryEntity) = db.homeInventoryDao().delete(item)
+
+    suspend fun adjustInventoryQuantity(item: HomeInventoryEntity, delta: Double) {
+        val nextQty = (item.quantity + delta).coerceAtLeast(0.0)
+        db.homeInventoryDao().upsert(
+            item.copy(
+                quantity = nextQty,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun savePurchaseHistory(entry: PurchaseHistoryEntity): Long =
+        db.purchaseHistoryDao().upsert(entry)
+
+    suspend fun deletePurchaseHistory(entry: PurchaseHistoryEntity) =
+        db.purchaseHistoryDao().delete(entry)
+
+    /**
+     * Marks a shopping list item as purchased, records it in PurchaseHistory,
+     * and optionally adds/merges it into HomeInventory without creating duplicates.
+     */
+    suspend fun completeShoppingPurchase(
+        item: ShoppingItemEntity,
+        amountPaidCents: Long,
+        addToInventory: Boolean,
+        expirationDateMillis: Long? = null,
+        removeFromShoppingList: Boolean = false
+    ) {
+        val now = System.currentTimeMillis()
+        if (removeFromShoppingList) {
+            db.shoppingItemDao().delete(item)
+        } else {
+            db.shoppingItemDao().upsert(item.copy(isPurchased = true))
+        }
+
+        db.purchaseHistoryDao().upsert(
+            PurchaseHistoryEntity(
+                productName = item.name.trim(),
+                category = item.category,
+                quantity = item.quantity,
+                unit = item.unit,
+                amountPaidCents = amountPaidCents.coerceAtLeast(0L),
+                purchaseDateMillis = now,
+                notes = item.notes
+            )
+        )
+
+        if (addToInventory) {
+            mergeIntoHomeInventory(
+                name = item.name,
+                category = item.category,
+                quantityToAdd = item.quantity,
+                unit = item.unit,
+                expirationDateMillis = expirationDateMillis,
+                notes = item.notes,
+                photoUri = item.photoUri
+            )
+        }
+    }
+
+    suspend fun mergeIntoHomeInventory(
+        name: String,
+        category: String,
+        quantityToAdd: Double,
+        unit: String,
+        expirationDateMillis: Long? = null,
+        notes: String = "",
+        photoUri: String? = null
+    ) {
+        val normName = normalizeProductKey(name)
+        val normUnit = normalizeProductKey(unit)
+        val existing = db.homeInventoryDao().getAllOnce().firstOrNull {
+            normalizeProductKey(it.name) == normName && normalizeProductKey(it.unit) == normUnit
+        }
+        val now = System.currentTimeMillis()
+        if (existing != null) {
+            db.homeInventoryDao().upsert(
+                existing.copy(
+                    quantity = existing.quantity + quantityToAdd.coerceAtLeast(0.0),
+                    expirationDateMillis = expirationDateMillis ?: existing.expirationDateMillis,
+                    photoUri = photoUri ?: existing.photoUri,
+                    notes = notes.ifBlank { existing.notes },
+                    updatedAtMillis = now
+                )
+            )
+        } else {
+            db.homeInventoryDao().upsert(
+                HomeInventoryEntity(
+                    name = name.trim(),
+                    category = category,
+                    quantity = quantityToAdd.coerceAtLeast(0.0),
+                    minQuantity = 1.0,
+                    unit = unit.trim().ifBlank { "unidade" },
+                    expirationDateMillis = expirationDateMillis,
+                    notes = notes,
+                    photoUri = photoUri,
+                    updatedAtMillis = now
+                )
+            )
+        }
+    }
+
+    /**
+     * Suggests/adds a low-stock inventory item to the shopping list without duplicating
+     * an already-pending item with the same name and unit. Returns true if added, false if already present.
+     */
+    suspend fun addInventoryItemToShoppingList(
+        item: HomeInventoryEntity,
+        quantityToBuy: Double = (item.minQuantity - item.quantity).coerceAtLeast(1.0)
+    ): Boolean {
+        val normName = normalizeProductKey(item.name)
+        val normUnit = normalizeProductKey(item.unit)
+        val alreadyPending = db.shoppingItemDao().getAllOnce().any {
+            !it.isPurchased &&
+                normalizeProductKey(it.name) == normName &&
+                normalizeProductKey(it.unit) == normUnit
+        }
+        if (alreadyPending) return false
+
+        db.shoppingItemDao().upsert(
+            ShoppingItemEntity(
+                name = item.name.trim(),
+                category = item.category,
+                quantity = quantityToBuy.coerceAtLeast(1.0),
+                unit = item.unit,
+                notes = item.notes,
+                photoUri = item.photoUri,
+                isPurchased = false,
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+        return true
+    }
+
+    private fun normalizeProductKey(raw: String): String =
+        raw.trim().lowercase().replace(Regex("\\s+"), " ")
 
     private fun buildStandardPniSchedule(birthMillis: Long): List<VaccineEntity> {
         fun plusMonths(months: Int): Long {

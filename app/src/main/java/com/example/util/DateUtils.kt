@@ -57,66 +57,152 @@ object DateUtils {
 
     fun isToday(millis: Long): Boolean = isSameDay(millis, System.currentTimeMillis())
 
+    data class BabyAge(
+        val years: Int,
+        val months: Int,
+        val days: Int,
+        val totalMonths: Int,
+        val isFuture: Boolean = false,
+        val daysUntilBirth: Int = 0
+    ) {
+        fun formatPortuguese(): String {
+            if (isFuture) {
+                return if (daysUntilBirth == 1) "Chega amanhã" else "Faltam $daysUntilBirth dias"
+            }
+
+            val parts = buildList {
+                if (years > 0) {
+                    add(if (years == 1) "1 ano" else "$years anos")
+                }
+                if (months > 0) {
+                    add(if (months == 1) "1 mês" else "$months meses")
+                }
+                if (days > 0) {
+                    add(if (days == 1) "1 dia" else "$days dias")
+                }
+            }
+
+            return when (parts.size) {
+                0 -> "Recém-nascido"
+                1 -> parts[0]
+                2 -> "${parts[0]} e ${parts[1]}"
+                else -> "${parts[0]}, ${parts[1]} e ${parts[2]}"
+            }
+        }
+    }
+
+    private data class LocalYmd(val year: Int, val month: Int, val day: Int) : Comparable<LocalYmd> {
+        override fun compareTo(other: LocalYmd): Int {
+            if (year != other.year) return year.compareTo(other.year)
+            if (month != other.month) return month.compareTo(other.month)
+            return day.compareTo(other.day)
+        }
+    }
+
+    private fun isLeapYear(year: Int): Boolean =
+        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+
+    private fun daysInMonth(year: Int, month1To12: Int): Int = when (month1To12) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if (isLeapYear(year)) 29 else 28
+        else -> 30
+    }
+
+    private fun toEpochDay(d: LocalYmd): Long {
+        // Howard Hinnant's exact civil-from-days Gregorian formula (DST-free, leap-year exact)
+        val y = d.year.toLong() - if (d.month <= 2) 1L else 0L
+        val era = (if (y >= 0) y else y - 399L) / 400L
+        val yoe = y - era * 400L
+        val m = d.month.toLong()
+        val doy = (153L * (m + if (m > 2) -3L else 9L) + 2L) / 5L + d.day.toLong() - 1L
+        val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+        return era * 146097L + doe - 719468L
+    }
+
+    private fun daysBetween(start: LocalYmd, end: LocalYmd): Int =
+        (toEpochDay(end) - toEpochDay(start)).toInt()
+
+    private fun addCalendarMonthsClamped(base: LocalYmd, monthsToAdd: Int): LocalYmd {
+        val zeroBasedMonth = (base.month - 1) + monthsToAdd
+        val yearOffset = Math.floorDiv(zeroBasedMonth, 12)
+        val targetYear = base.year + yearOffset
+        val targetMonth = Math.floorMod(zeroBasedMonth, 12) + 1
+        val maxDay = daysInMonth(targetYear, targetMonth)
+        return LocalYmd(targetYear, targetMonth, base.day.coerceAtMost(maxDay))
+    }
+
+    private fun millisToLocalYmd(millis: Long): LocalYmd {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        return LocalYmd(
+            year = cal.get(Calendar.YEAR),
+            month = cal.get(Calendar.MONTH) + 1,
+            day = cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    /**
+     * Single centralized baby age calculator using the device's local calendar date.
+     * Accurately accounts for exact days per month (28/29/30/31) and leap years.
+     */
+    fun calculateBabyAge(birthMillis: Long, nowMillis: Long = System.currentTimeMillis()): BabyAge {
+        val birth = millisToLocalYmd(birthMillis)
+        val today = millisToLocalYmd(nowMillis)
+
+        if (today < birth) {
+            return BabyAge(
+                years = 0,
+                months = 0,
+                days = 0,
+                totalMonths = 0,
+                isFuture = true,
+                daysUntilBirth = daysBetween(today, birth).coerceAtLeast(1)
+            )
+        }
+
+        var totalMonths = (today.year - birth.year) * 12 + (today.month - birth.month)
+        var anchor = addCalendarMonthsClamped(birth, totalMonths)
+        if (anchor > today) {
+            totalMonths -= 1
+            anchor = addCalendarMonthsClamped(birth, totalMonths)
+        }
+
+        val safeTotalMonths = totalMonths.coerceAtLeast(0)
+        val years = safeTotalMonths / 12
+        val months = safeTotalMonths % 12
+        val days = daysBetween(anchor, today).coerceAtLeast(0)
+
+        return BabyAge(
+            years = years,
+            months = months,
+            days = days,
+            totalMonths = safeTotalMonths
+        )
+    }
+
     fun calculateBabyAgeText(birthMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
-        val birth = Calendar.getInstance().apply {
-            timeInMillis = birthMillis
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val today = Calendar.getInstance().apply {
+        return calculateBabyAge(birthMillis, nowMillis).formatPortuguese()
+    }
+
+    fun calculateBabyAgeMonths(birthMillis: Long, nowMillis: Long = System.currentTimeMillis()): Int {
+        return calculateBabyAge(birthMillis, nowMillis).totalMonths
+    }
+
+    fun currentLocalDateKey(nowMillis: Long = System.currentTimeMillis()): Int {
+        val d = millisToLocalYmd(nowMillis)
+        return d.year * 10_000 + d.month * 100 + d.day
+    }
+
+    fun millisUntilNextLocalMidnight(nowMillis: Long = System.currentTimeMillis()): Long {
+        val nextMidnight = Calendar.getInstance().apply {
             timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, 1)
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-
-        if (today.before(birth)) {
-            val diffDays = ((birth.timeInMillis - today.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
-            return if (diffDays == 1) "Chega amanhã" else "Faltam $diffDays dias"
-        }
-
-        var years = today.get(Calendar.YEAR) - birth.get(Calendar.YEAR)
-        var months = today.get(Calendar.MONTH) - birth.get(Calendar.MONTH)
-        var days = today.get(Calendar.DAY_OF_MONTH) - birth.get(Calendar.DAY_OF_MONTH)
-
-        if (days < 0) {
-            months -= 1
-            val prevMonth = (today.clone() as Calendar).apply {
-                add(Calendar.MONTH, -1)
-            }
-            days += prevMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
-        }
-        if (months < 0) {
-            years -= 1
-            months += 12
-        }
-
-        val totalMonths = years * 12 + months
-        return when {
-            years >= 2 -> {
-                val yStr = "$years anos"
-                val mStr = when (months) {
-                    0 -> ""
-                    1 -> " e 1 mês"
-                    else -> " e $months meses"
-                }
-                yStr + mStr
-            }
-            totalMonths > 0 -> {
-                val mStr = if (totalMonths == 1) "1 mês" else "$totalMonths meses"
-                val dStr = when (days) {
-                    0 -> ""
-                    1 -> " e 1 dia"
-                    else -> " e $days dias"
-                }
-                mStr + dStr
-            }
-            days > 0 -> if (days == 1) "1 dia" else "$days dias"
-            else -> "Recém-nascido"
-        }
+        return (nextMidnight.timeInMillis - nowMillis).coerceAtLeast(1_000L)
     }
 
     fun formatSleepDuration(totalMinutes: Int): String {
@@ -134,6 +220,17 @@ object DateUtils {
         return try {
             val sdf = SimpleDateFormat("dd/MM/yyyy", ptBrLocale).apply { isLenient = false }
             sdf.parse(text.trim())?.time
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun parseDateTimeInput(dateText: String, timeText: String): Long? {
+        return try {
+            val cleanDate = dateText.trim()
+            val cleanTime = timeText.trim()
+            val sdf = SimpleDateFormat("dd/MM/yyyy HH:mm", ptBrLocale).apply { isLenient = false }
+            sdf.parse("$cleanDate $cleanTime")?.time
         } catch (_: Exception) {
             null
         }

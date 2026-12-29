@@ -1,7 +1,7 @@
 /* Athilla — 100% Local Offline IndexedDB Storage + ZIP/SHA-256/AES-256-GCM Backup Engine */
 window.AthillaDB = (() => {
   const DB_NAME = 'athilla_universe_web_v1';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const STORES = [
     'kv',
     'media',
@@ -15,7 +15,10 @@ window.AthillaDB = (() => {
     'agenda',
     'vaccines',
     'savings',
-    'medicationReminders'
+    'medicationReminders',
+    'shoppingItems',
+    'homeInventory',
+    'purchaseHistory'
   ];
 
   let dbPromise = null;
@@ -108,6 +111,8 @@ window.AthillaDB = (() => {
       agendaEnabled: true,
       medicationsEnabled: true,
       specialDatesEnabled: true,
+      restockRemindersEnabled: true,
+      restockReminderTime: '10:00',
       leadTimeDays: 1,
       reminderTime: '09:00',
       globalSound: 'sininho',
@@ -387,7 +392,10 @@ window.AthillaDB = (() => {
       agenda: await getAll('agenda'),
       vaccines: await getAll('vaccines'),
       savings: await getAll('savings'),
-      medicationReminders: await getAll('medicationReminders')
+      medicationReminders: await getAll('medicationReminders'),
+      shoppingItems: await getAll('shoppingItems'),
+      homeInventory: await getAll('homeInventory'),
+      purchaseHistory: await getAll('purchaseHistory')
     };
 
     const mediaRecords = await getAll('media');
@@ -419,7 +427,8 @@ window.AthillaDB = (() => {
       payloadObj.routines.length + payloadObj.diaries.length + payloadObj.albums.length +
       payloadObj.monthCovers.length + payloadObj.growth.length + payloadObj.health.length +
       payloadObj.milestones.length + payloadObj.agenda.length + payloadObj.vaccines.length +
-      payloadObj.savings.length + payloadObj.medicationReminders.length;
+      payloadObj.savings.length + payloadObj.medicationReminders.length +
+      payloadObj.shoppingItems.length + payloadObj.homeInventory.length + payloadObj.purchaseHistory.length;
 
     const manifest = {
       schemaVersion: 2,
@@ -535,7 +544,7 @@ window.AthillaDB = (() => {
     objectUrlCache.forEach((url) => URL.revokeObjectURL(url));
     objectUrlCache.clear();
 
-    const tableNames = ['media', 'routines', 'diaries', 'albums', 'monthCovers', 'growth', 'health', 'milestones', 'agenda', 'vaccines', 'savings', 'medicationReminders'];
+    const tableNames = ['media', 'routines', 'diaries', 'albums', 'monthCovers', 'growth', 'health', 'milestones', 'agenda', 'vaccines', 'savings', 'medicationReminders', 'shoppingItems', 'homeInventory', 'purchaseHistory'];
     for (const t of tableNames) await clearStore(t);
 
     for (const m of restoredMedia) await put('media', m);

@@ -69,6 +69,125 @@ fun HealthHeartIcon(size: Dp = 48.dp) =
 fun BabyBottleIcon(size: Dp = 46.dp) =
     Ref3DIcon(R.drawable.ic_ref_bottle, null, size)
 
+/**
+ * Delicate 3D-styled plate with fork & baby spoon in Athilla's navy, pearl-white, and gold palette
+ * for the Refeições module.
+ */
+@Composable
+fun MealsPlateIcon(size: Dp = 38.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val s = this.size.minDimension
+        val cx = w * 0.50f
+        val cy = h * 0.53f
+        val plateR = s * 0.31f
+
+        val navyOutline = Color(0xFF0E2B6C)
+        val navyLight = Color(0xFF1F54B8)
+        val strokeThin = s * 0.055f
+
+        // Soft ambient shadow under plate
+        drawCircle(
+            color = Color(0x2A0B2058),
+            radius = plateR * 1.06f,
+            center = Offset(cx, cy + s * 0.045f)
+        )
+
+        // Left fork (navy handle + delicate prongs)
+        val forkX = w * 0.145f
+        val topY = h * 0.21f
+        val botY = h * 0.82f
+        val prongMidY = h * 0.40f
+        drawLine(
+            brush = Brush.verticalGradient(listOf(navyLight, navyOutline)),
+            start = Offset(forkX, prongMidY),
+            end = Offset(forkX, botY),
+            strokeWidth = strokeThin * 1.05f,
+            cap = StrokeCap.Round
+        )
+        // Left & right fork tines
+        val tineSpread = s * 0.052f
+        listOf(-tineSpread, 0f, tineSpread).forEach { dx ->
+            drawLine(
+                color = navyOutline,
+                start = Offset(forkX + dx, topY),
+                end = Offset(forkX + dx, prongMidY - s * 0.02f),
+                strokeWidth = strokeThin * 0.62f,
+                cap = StrokeCap.Round
+            )
+        }
+        // Fork bridge curve
+        drawLine(
+            color = navyOutline,
+            start = Offset(forkX - tineSpread, prongMidY - s * 0.02f),
+            end = Offset(forkX + tineSpread, prongMidY - s * 0.02f),
+            strokeWidth = strokeThin * 0.72f,
+            cap = StrokeCap.Round
+        )
+
+        // Right baby spoon (golden bowl with navy outline + navy handle)
+        val spoonX = w * 0.855f
+        drawLine(
+            brush = Brush.verticalGradient(listOf(navyLight, navyOutline)),
+            start = Offset(spoonX, h * 0.45f),
+            end = Offset(spoonX, botY),
+            strokeWidth = strokeThin * 1.05f,
+            cap = StrokeCap.Round
+        )
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFFFCE6), GoldBright, GoldRich),
+                center = Offset(spoonX - s * 0.02f, h * 0.28f),
+                radius = s * 0.14f
+            ),
+            topLeft = Offset(spoonX - s * 0.072f, h * 0.19f),
+            size = androidx.compose.ui.geometry.Size(s * 0.144f, s * 0.24f)
+        )
+        drawOval(
+            color = navyOutline,
+            topLeft = Offset(spoonX - s * 0.072f, h * 0.19f),
+            size = androidx.compose.ui.geometry.Size(s * 0.144f, s * 0.24f),
+            style = Stroke(width = strokeThin * 0.68f)
+        )
+
+        // Pearl-white 3D plate
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White, Color(0xFFF3F6FD), Color(0xFFDDE7FA)),
+                center = Offset(cx - plateR * 0.25f, cy - plateR * 0.25f),
+                radius = plateR * 1.35f
+            ),
+            radius = plateR,
+            center = Offset(cx, cy)
+        )
+        // Navy outer rim of plate
+        drawCircle(
+            brush = Brush.verticalGradient(listOf(navyLight, navyOutline)),
+            radius = plateR,
+            center = Offset(cx, cy),
+            style = Stroke(width = strokeThin * 1.05f)
+        )
+        // Delicate golden inner trim ring
+        drawCircle(
+            brush = Brush.linearGradient(listOf(GoldLight, GoldBright, GoldRich)),
+            radius = plateR * 0.70f,
+            center = Offset(cx, cy),
+            style = Stroke(width = strokeThin * 0.62f)
+        )
+        // Little golden heart centered on the plate
+        val heart = drawHeartPath(Offset(cx, cy + s * 0.01f), plateR * 0.64f)
+        drawPath(
+            path = heart,
+            brush = Brush.radialGradient(
+                colors = listOf(GoldLight, GoldBright, GoldRich),
+                center = Offset(cx - plateR * 0.08f, cy - plateR * 0.08f),
+                radius = plateR * 0.45f
+            )
+        )
+    }
+}
+
 @Composable
 fun BabyFootprintsIcon(size: Dp = 48.dp) =
     Ref3DIcon(R.drawable.ic_ref_footprints, null, size)

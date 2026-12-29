@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -50,15 +51,15 @@ import com.example.ui.theme.NightNavy
 enum class BottomNavTab {
     HOME,
     VACCINES,
-    SAVINGS,
-    PROFILE
+    SHOPPING,
+    SAVINGS
 }
 
 /**
  * Exact sculpted floating full-capsule bottom navigation dock matching the Athilla reference:
  * Full semicircular rounded ends (cornerRadius = height/2), deep curved top-center cradle wrapping
- * the giant golden-rimmed circular '+' button, glossy 3D sapphire-navy 'Início' pill with warm
- * golden-cream house icon, and crisp 3D icons for Vacinas, Poupança, and Perfil.
+ * the giant golden-rimmed circular '+' button, glossy 3D sapphire-navy active pill, and crisp icons
+ * for Início, Vacinas, Compras (shopping bag with golden heart), and Poupança.
  */
 @Composable
 fun AthillaBottomNavigationBar(
@@ -86,78 +87,73 @@ fun AthillaBottomNavigationBar(
                     .fillMaxWidth()
                     .padding(top = 6.dp)
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val corner = (h / 2f).coerceAtMost(42.dp.toPx())
-                    val cradleHalfW = 46.dp.toPx()
-                    val cradleDip = 12.dp.toPx()
-                    val cx = w / 2f
+                Spacer(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawWithCache {
+                            val w = size.width
+                            val h = size.height
+                            val corner = (h / 2f).coerceAtMost(42.dp.toPx())
+                            val cradleHalfW = 46.dp.toPx()
+                            val cradleDip = 12.dp.toPx()
+                            val cx = w / 2f
 
-                    val pillPath = Path().apply {
-                        moveTo(0f, corner)
-                        quadraticTo(0f, 0f, corner, 0f)
-                        lineTo(cx - cradleHalfW - 14.dp.toPx(), 0f)
-                        cubicTo(
-                            cx - cradleHalfW, 0f,
-                            cx - cradleHalfW * 0.68f, cradleDip,
-                            cx, cradleDip
-                        )
-                        cubicTo(
-                            cx + cradleHalfW * 0.68f, cradleDip,
-                            cx + cradleHalfW, 0f,
-                            cx + cradleHalfW + 14.dp.toPx(), 0f
-                        )
-                        lineTo(w - corner, 0f)
-                        quadraticTo(w, 0f, w, corner)
-                        lineTo(w, h - corner)
-                        quadraticTo(w, h, w - corner, h)
-                        lineTo(corner, h)
-                        quadraticTo(0f, h, 0f, h - corner)
-                        close()
-                    }
+                            val pillPath = Path().apply {
+                                moveTo(0f, corner)
+                                quadraticTo(0f, 0f, corner, 0f)
+                                lineTo(cx - cradleHalfW - 14.dp.toPx(), 0f)
+                                cubicTo(
+                                    cx - cradleHalfW, 0f,
+                                    cx - cradleHalfW * 0.68f, cradleDip,
+                                    cx, cradleDip
+                                )
+                                cubicTo(
+                                    cx + cradleHalfW * 0.68f, cradleDip,
+                                    cx + cradleHalfW, 0f,
+                                    cx + cradleHalfW + 14.dp.toPx(), 0f
+                                )
+                                lineTo(w - corner, 0f)
+                                quadraticTo(w, 0f, w, corner)
+                                lineTo(w, h - corner)
+                                quadraticTo(w, h, w - corner, h)
+                                lineTo(corner, h)
+                                quadraticTo(0f, h, 0f, h - corner)
+                                close()
+                            }
 
-                    // Grounded soft shadow floating over the bottom clouds
-                    drawPath(
-                        pillPath,
-                        color = Color(0x52041033),
-                        style = Stroke(width = 9.dp.toPx())
-                    )
-                    // Exact sampled pearlescent dock gradient (#FAFBFD -> #ECEDFA -> #DCDFF2 -> #D1DBF3 -> #EDF3FA)
-                    drawPath(
-                        pillPath,
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color(0xFFFAFBFD),
-                                0.20f to Color(0xFFECEDFA),
-                                0.56f to Color(0xFFDCDFF2),
-                                0.85f to Color(0xFFD1DBF3),
-                                1.00f to Color(0xFFEDF3FA)
+                            val shadowStroke = Stroke(width = 9.dp.toPx())
+                            val dockFillBrush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color(0xFFFAFBFD),
+                                    0.20f to Color(0xFFECEDFA),
+                                    0.56f to Color(0xFFDCDFF2),
+                                    0.85f to Color(0xFFD1DBF3),
+                                    1.00f to Color(0xFFEDF3FA)
+                                )
                             )
-                        )
-                    )
-                    // Subtle warm golden center reflection directly under the golden '+' ring
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(Color(0x50FFD97D), Color.Transparent),
-                            center = Offset(cx, h * 0.45f),
-                            radius = 52.dp.toPx()
-                        )
-                    )
-                    // Bright glossy bevel rim
-                    drawPath(
-                        pillPath,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White, Color(0xFFD7E2FA))
-                        ),
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-                }
+                            val centerGlowBrush = Brush.radialGradient(
+                                listOf(Color(0x50FFD97D), Color.Transparent),
+                                center = Offset(cx, h * 0.45f),
+                                radius = 52.dp.toPx().coerceAtLeast(1f)
+                            )
+                            val bevelBrush = Brush.verticalGradient(
+                                listOf(Color.White, Color(0xFFD7E2FA))
+                            )
+                            val bevelStroke = Stroke(width = 1.6.dp.toPx())
+
+                            onDrawBehind {
+                                drawPath(pillPath, color = Color(0x52041033), style = shadowStroke)
+                                drawPath(pillPath, brush = dockFillBrush)
+                                drawCircle(brush = centerGlowBrush)
+                                drawPath(pillPath, brush = bevelBrush, style = bevelStroke)
+                            }
+                        }
+                )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 7.dp)
+                        .padding(horizontal = 6.dp, vertical = 7.dp)
                         .height(64.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -167,13 +163,13 @@ fun AthillaBottomNavigationBar(
                         selected = selectedTab == BottomNavTab.HOME,
                         testTag = "nav_home_button",
                         onClick = { onSelectTab(BottomNavTab.HOME) },
-                        modifier = Modifier.weight(1.06f),
+                        modifier = Modifier.weight(0.96f),
                         icon = { isSelected ->
                             Icon(
                                 imageVector = Icons.Rounded.Home,
                                 contentDescription = "Início",
                                 tint = if (isSelected) Color(0xFFFFEBB8) else InkNavyDark,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(27.dp)
                             )
                         }
                     )
@@ -183,40 +179,40 @@ fun AthillaBottomNavigationBar(
                         selected = selectedTab == BottomNavTab.VACCINES,
                         testTag = "nav_vaccines_button",
                         onClick = { onSelectTab(BottomNavTab.VACCINES) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.00f),
                         icon = { isSelected ->
                             VaccineSyringeIcon(
-                                size = 32.dp,
+                                size = 30.dp,
                                 tint = if (isSelected) Color.White else null
                             )
                         }
                     )
 
                     // Space reserved for central raised circular golden '+' button
-                    Spacer(modifier = Modifier.width(80.dp))
+                    Spacer(modifier = Modifier.width(74.dp))
+
+                    BottomNavItem(
+                        label = "Compras",
+                        selected = selectedTab == BottomNavTab.SHOPPING,
+                        testTag = "nav_shopping_button",
+                        onClick = { onSelectTab(BottomNavTab.SHOPPING) },
+                        modifier = Modifier.weight(1.04f),
+                        icon = { isSelected ->
+                            ShoppingBagHeartIcon(
+                                size = 30.dp,
+                                goldOutline = isSelected
+                            )
+                        }
+                    )
 
                     BottomNavItem(
                         label = "Poupança",
                         selected = selectedTab == BottomNavTab.SAVINGS,
                         testTag = "nav_savings_button",
                         onClick = { onSelectTab(BottomNavTab.SAVINGS) },
-                        modifier = Modifier.weight(1.06f),
+                        modifier = Modifier.weight(1.08f),
                         icon = { isSelected ->
                             PiggyBankIcon(
-                                size = 34.dp,
-                                tint = if (isSelected) Color.White else null
-                            )
-                        }
-                    )
-
-                    BottomNavItem(
-                        label = "Perfil",
-                        selected = selectedTab == BottomNavTab.PROFILE,
-                        testTag = "nav_profile_button",
-                        onClick = { onSelectTab(BottomNavTab.PROFILE) },
-                        modifier = Modifier.weight(0.92f),
-                        icon = { isSelected ->
-                            ProfilePersonIcon(
                                 size = 30.dp,
                                 tint = if (isSelected) Color.White else null
                             )
@@ -233,19 +229,22 @@ fun AthillaBottomNavigationBar(
                 contentAlignment = Alignment.Center
             ) {
                 // Radiant warm golden sunburst halo around the center '+' button
-                Canvas(modifier = Modifier.size(96.dp)) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(
-                                GoldBright.copy(alpha = 0.78f),
-                                GoldRich.copy(alpha = 0.34f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width / 2f, size.height / 2f),
-                            radius = size.minDimension / 2f
-                        )
-                    )
-                }
+                Spacer(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .drawWithCache {
+                            val haloBrush = Brush.radialGradient(
+                                listOf(
+                                    GoldBright.copy(alpha = 0.78f),
+                                    GoldRich.copy(alpha = 0.34f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width / 2f, size.height / 2f),
+                                radius = (size.minDimension / 2f).coerceAtLeast(1f)
+                            )
+                            onDrawBehind { drawCircle(brush = haloBrush) }
+                        }
+                )
 
                 Box(
                     modifier = Modifier
@@ -338,8 +337,8 @@ private fun BottomNavItem(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 12.sp,
-                    letterSpacing = (-0.2).sp
+                    fontSize = 11.sp,
+                    letterSpacing = (-0.25).sp
                 ),
                 color = if (selected) Color.White else InkNavyDark,
                 maxLines = 1,

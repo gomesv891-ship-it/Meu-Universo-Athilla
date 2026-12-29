@@ -265,3 +265,66 @@ interface MedicationReminderDao {
     @Query("DELETE FROM medication_reminders")
     suspend fun clearAll()
 }
+
+@Dao
+interface ShoppingItemDao {
+    @Query("SELECT * FROM shopping_items ORDER BY isPurchased ASC, createdAtMillis DESC, id DESC")
+    fun observeAll(): Flow<List<ShoppingItemEntity>>
+
+    @Query("SELECT * FROM shopping_items ORDER BY createdAtMillis DESC, id DESC")
+    suspend fun getAllOnce(): List<ShoppingItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ShoppingItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<ShoppingItemEntity>)
+
+    @Delete
+    suspend fun delete(item: ShoppingItemEntity)
+
+    @Query("DELETE FROM shopping_items")
+    suspend fun clearAll()
+}
+
+@Dao
+interface HomeInventoryDao {
+    @Query("SELECT * FROM home_inventory_items ORDER BY (quantity <= minQuantity) DESC, name ASC")
+    fun observeAll(): Flow<List<HomeInventoryEntity>>
+
+    @Query("SELECT * FROM home_inventory_items ORDER BY name ASC")
+    suspend fun getAllOnce(): List<HomeInventoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: HomeInventoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<HomeInventoryEntity>)
+
+    @Delete
+    suspend fun delete(item: HomeInventoryEntity)
+
+    @Query("DELETE FROM home_inventory_items")
+    suspend fun clearAll()
+}
+
+@Dao
+interface PurchaseHistoryDao {
+    @Query("SELECT * FROM purchase_history ORDER BY purchaseDateMillis DESC, id DESC")
+    fun observeAll(): Flow<List<PurchaseHistoryEntity>>
+
+    @Query("SELECT * FROM purchase_history ORDER BY purchaseDateMillis DESC, id DESC")
+    suspend fun getAllOnce(): List<PurchaseHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: PurchaseHistoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<PurchaseHistoryEntity>)
+
+    @Delete
+    suspend fun delete(item: PurchaseHistoryEntity)
+
+    @Query("DELETE FROM purchase_history")
+    suspend fun clearAll()
+}

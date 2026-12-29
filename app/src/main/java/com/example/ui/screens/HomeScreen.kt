@@ -33,20 +33,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.BabyProfileEntity
 import com.example.data.local.RoutineType
@@ -74,15 +79,18 @@ import com.example.ui.components.GlowingStarAccent
 import com.example.ui.components.GoldenSunIcon
 import com.example.ui.components.GrowthChartIcon
 import com.example.ui.components.HealthHeartIcon
+import com.example.ui.components.MealsPlateIcon
 import com.example.ui.components.MedicineBottleIcon
 import com.example.ui.components.PearlCardTone
 import com.example.ui.components.SleepMoonIcon
 import com.example.ui.theme.CardDividerBlue
 import com.example.ui.theme.GoldBright
 import com.example.ui.theme.GoldLight
+import com.example.ui.theme.GoldRich
 import com.example.ui.theme.InkNavyDark
 import com.example.ui.viewmodel.TodayRoutineSummary
 import com.example.util.DateUtils
+import com.example.util.rememberCurrentLocalDateMillis
 
 enum class HomeDestination {
     DIARY,
@@ -146,9 +154,12 @@ fun HomeScreen(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     AthillaHeroHeader(
                         babyName = profile.name,
+                        caregiverName = profile.caregiverName,
+                        photoUri = profile.photoUri,
                         headerHeight = headerHeight,
                         hasPendingReminders = hasPendingReminders,
-                        onNotificationsClick = onNotificationsClick
+                        onNotificationsClick = onNotificationsClick,
+                        onProfileClick = onProfileCardClick
                     )
 
                     BabyInfoSummaryCard(
@@ -217,10 +228,20 @@ fun HomeScreen(
 @Composable
 private fun AthillaHeroHeader(
     babyName: String,
+    caregiverName: String,
+    photoUri: String?,
     headerHeight: Dp,
     hasPendingReminders: Boolean,
-    onNotificationsClick: () -> Unit
+    onNotificationsClick: () -> Unit,
+    onProfileClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val headerImageRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_athilla_header_clean)
+            .crossfade(false)
+            .build()
+    }
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_athilla_header_clean)
     } else {
@@ -249,34 +270,39 @@ private fun AthillaHeroHeader(
         )
 
         // Seamless vertical star string extension behind status bar + subtle twinkling stars
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val w = size.width
-            val h = size.height
-            // Hanging star string at exact x = 434/880 continuing from top bezel into artwork
-            val stringX = w * (434f / 880f)
-            drawLine(
-                color = Color(0xFFF5E6B8).copy(alpha = 0.72f),
-                start = Offset(stringX, 0f),
-                end = Offset(stringX, h * 0.25f),
-                strokeWidth = 1.2.dp.toPx()
-            )
-            listOf(
-                Triple(0.14f, 0.08f, 1.2f),
-                Triple(0.32f, 0.06f, 1.4f),
-                Triple(0.62f, 0.07f, 1.3f),
-                Triple(0.76f, 0.05f, 1.5f)
-            ).forEach { (fx, fy, rad) ->
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.70f),
-                    radius = rad.dp.toPx(),
-                    center = Offset(w * fx, h * fy)
-                )
-            }
-        }
+        Spacer(
+            modifier = Modifier
+                .matchParentSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val stringX = w * (434f / 880f)
+                    val stringColor = Color(0xFFF5E6B8).copy(alpha = 0.72f)
+                    val stringStroke = 1.2.dp.toPx()
+                    val starColor = Color.White.copy(alpha = 0.70f)
+                    val stars = listOf(
+                        Offset(w * 0.14f, h * 0.08f) to 1.2.dp.toPx(),
+                        Offset(w * 0.32f, h * 0.06f) to 1.4.dp.toPx(),
+                        Offset(w * 0.62f, h * 0.07f) to 1.3.dp.toPx(),
+                        Offset(w * 0.76f, h * 0.05f) to 1.5.dp.toPx()
+                    )
+                    onDrawBehind {
+                        drawLine(
+                            color = stringColor,
+                            start = Offset(stringX, 0f),
+                            end = Offset(stringX, h * 0.25f),
+                            strokeWidth = stringStroke
+                        )
+                        stars.forEach { (center, radius) ->
+                            drawCircle(color = starColor, radius = radius, center = center)
+                        }
+                    }
+                }
+        )
 
         // Pixel-exact Baby Athilla header artwork (880x382) anchored cleanly at bottom edge
         AsyncImage(
-            model = R.drawable.img_athilla_header_clean,
+            model = headerImageRequest,
             contentDescription = "Ilustração do bebê $babyName dormindo sobre nuvens com touca azul de tricô com duas orelhinhas, ursinho de pelúcia, lua crescente dourada, estrela pendurada e caligrafia Athilla – Meu pequeno universo",
             placeholder = previewPainter,
             error = previewPainter,
@@ -288,12 +314,14 @@ private fun AthillaHeroHeader(
                 .aspectRatio(880f / 382f)
         )
 
-        // Interactive Circular Notification Bell in exact top-right reference coordinates
-        Box(
+        // Top-right Header Action Group: Notification Bell + Circular Profile Avatar (vertically aligned)
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 4.dp, end = 8.dp)
+                .padding(top = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             IconButton(
                 onClick = onNotificationsClick,
@@ -302,7 +330,7 @@ private fun AthillaHeroHeader(
                 Box(contentAlignment = Alignment.Center) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .shadow(
                                 elevation = 10.dp,
                                 shape = CircleShape,
@@ -316,7 +344,7 @@ private fun AthillaHeroHeader(
                                 )
                             )
                             .border(
-                                width = 1.8.dp,
+                                width = 1.6.dp,
                                 brush = Brush.linearGradient(
                                     listOf(Color(0xFF8CBAFF), Color(0xFF2855A8))
                                 ),
@@ -328,7 +356,7 @@ private fun AthillaHeroHeader(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = "Notificações e lembretes",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     if (hasPendingReminders) {
@@ -336,7 +364,7 @@ private fun AthillaHeroHeader(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = (-1).dp, y = 1.dp)
-                                .size(11.dp)
+                                .size(10.dp)
                                 .shadow(4.dp, CircleShape, spotColor = GoldBright)
                                 .clip(CircleShape)
                                 .background(
@@ -347,7 +375,77 @@ private fun AthillaHeroHeader(
                     }
                 }
             }
+
+            val initials = extractProfileInitials(caregiverName.ifBlank { babyName })
+            IconButton(
+                onClick = onProfileClick,
+                modifier = Modifier.testTag("header_profile_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = CircleShape,
+                            ambientColor = GoldRich,
+                            spotColor = GoldBright
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF1D4CA3), Color(0xFF081D52))
+                            )
+                        )
+                        .border(
+                            width = 1.8.dp,
+                            brush = Brush.linearGradient(
+                                listOf(GoldLight, GoldBright, GoldRich, GoldLight)
+                            ),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!photoUri.isNullOrBlank()) {
+                        AsyncImage(
+                            model = photoUri,
+                            contentDescription = "Abrir perfil de $babyName",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else if (initials.isNotEmpty()) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 14.sp,
+                                letterSpacing = 0.4.sp
+                            ),
+                            color = GoldLight,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = "Abrir perfil de $babyName",
+                            tint = GoldLight,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+private fun extractProfileInitials(rawName: String): String {
+    val parts = rawName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> ""
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> "${parts.first().first()}${parts.last().first()}".uppercase()
     }
 }
 
@@ -357,8 +455,14 @@ private fun BabyInfoSummaryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val ageText = DateUtils.calculateBabyAgeText(birthDateMillis)
-    val birthDateText = DateUtils.formatBirthDateShort(birthDateMillis)
+    val todayMillis = rememberCurrentLocalDateMillis()
+    val ageText = remember(birthDateMillis, todayMillis) {
+        DateUtils.calculateBabyAgeText(birthDateMillis, todayMillis)
+    }
+    val birthDateText = remember(birthDateMillis) {
+        DateUtils.formatBirthDateShort(birthDateMillis)
+    }
+    val isLongAgeText = ageText.length > 18
 
     Box(modifier = modifier) {
         AthillaPearlCard(
@@ -396,12 +500,13 @@ private fun BabyInfoSummaryCard(
                             text = ageText,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.2.sp,
+                                fontSize = if (isLongAgeText) 12.2.sp else 14.2.sp,
+                                lineHeight = if (isLongAgeText) 14.5.sp else 18.sp,
                                 letterSpacing = (-0.25).sp
                             ),
                             color = InkNavyDark,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = if (isLongAgeText) 2 else 1,
+                            softWrap = isLongAgeText,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -628,10 +733,10 @@ private fun TodayRoutineCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RoutineIndicatorColumn(
-                        title = "Mamadas",
+                        title = "Refeições",
                         value = feedingSubtitle,
                         modifier = Modifier.weight(1f),
-                        icon = { BabyBottleIcon(size = 38.dp) }
+                        icon = { MealsPlateIcon(size = 38.dp) }
                     )
                     Box(
                         modifier = Modifier
@@ -765,18 +870,18 @@ fun QuickRegisterFloatingPanel(
                     }
                 }
 
-                // 5 Quick Action Mini-Buttons in exact reference order: Mamada, Sono, Fralda, Banho, Medicamento
+                // 5 Quick Action Mini-Buttons: Refeições, Sono, Fralda, Banho, Medicamento
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     QuickActionMiniButton(
-                        label = "Mamada",
+                        label = "Refeições",
                         testTag = "quick_action_feeding",
                         height = buttonHeight,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.04f),
                         onClick = { onSelectType(RoutineType.FEEDING) },
-                        icon = { BabyBottleIcon(size = 38.dp) }
+                        icon = { MealsPlateIcon(size = 38.dp) }
                     )
                     QuickActionMiniButton(
                         label = "Sono",
@@ -815,24 +920,25 @@ fun QuickRegisterFloatingPanel(
         }
 
         // Sculpted speech-bubble pointer aimed directly into the central golden '+' glow
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .size(width = 28.dp, height = 13.dp)
                 .offset(y = (-1).dp)
-        ) {
-            val pointer = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(size.width, 0f)
-                lineTo(size.width / 2f, size.height)
-                close()
-            }
-            drawPath(
-                pointer,
-                brush = Brush.verticalGradient(
-                    listOf(Color(0xFFF2F5FC), Color(0xFFFFF1DC))
-                )
-            )
-        }
+                .drawWithCache {
+                    val pointer = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width / 2f, size.height)
+                        close()
+                    }
+                    val pointerBrush = Brush.verticalGradient(
+                        listOf(Color(0xFFF2F5FC), Color(0xFFFFF1DC))
+                    )
+                    onDrawBehind {
+                        drawPath(pointer, brush = pointerBrush)
+                    }
+                }
+        )
     }
 }
 

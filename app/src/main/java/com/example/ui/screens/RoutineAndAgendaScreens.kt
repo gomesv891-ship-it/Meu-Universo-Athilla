@@ -54,14 +54,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AgendaCategory
 import com.example.data.local.AgendaEventEntity
+import com.example.data.local.BreastfeedingMode
+import com.example.data.local.MealCategory
+import com.example.data.local.MealUnit
 import com.example.data.local.RoutineRecordEntity
 import com.example.data.local.RoutineType
 import com.example.ui.components.AgendaCalendarIcon
 import com.example.ui.components.AthillaEmptyStateCard
 import com.example.ui.components.AthillaPearlCard
-import com.example.ui.components.BabyBottleIcon
 import com.example.ui.components.BathtubIcon
 import com.example.ui.components.DiaperIcon
+import com.example.ui.components.MealsPlateIcon
 import com.example.ui.components.MedicineBottleIcon
 import com.example.ui.components.SleepMoonIcon
 import com.example.ui.components.SubScreenTopBar
@@ -78,6 +81,13 @@ import com.example.ui.viewmodel.TodayRoutineSummary
 import com.example.util.DateUtils
 import java.util.Calendar
 
+private enum class RoutinePeriodFilter(val label: String) {
+    DAY("Dia"),
+    WEEK("Semana"),
+    MONTH("Mês"),
+    ALL("Tudo")
+}
+
 @Composable
 fun RoutineScreen(
     records: List<RoutineRecordEntity>,
@@ -90,14 +100,50 @@ fun RoutineScreen(
 ) {
     BackHandler(onBack = onBack)
     var selectedFilter by remember { mutableStateOf<String?>(null) }
+    var selectedPeriod by remember { mutableStateOf(RoutinePeriodFilter.ALL) }
 
-    val filtered = remember(records, selectedFilter) {
-        if (selectedFilter == null) records else records.filter { it.type == selectedFilter }
+    val periodFiltered = remember(records, selectedPeriod) {
+        val now = System.currentTimeMillis()
+        when (selectedPeriod) {
+            RoutinePeriodFilter.DAY -> records.filter { DateUtils.isToday(it.timestampMillis) }
+            RoutinePeriodFilter.WEEK -> {
+                val cutoff = now - 7L * 24L * 60L * 60L * 1000L
+                records.filter { it.timestampMillis >= cutoff }
+            }
+            RoutinePeriodFilter.MONTH -> {
+                val cutoff = now - 30L * 24L * 60L * 60L * 1000L
+                records.filter { it.timestampMillis >= cutoff }
+            }
+            RoutinePeriodFilter.ALL -> records
+        }
+    }
+
+    val filtered = remember(periodFiltered, selectedFilter) {
+        if (selectedFilter == null) periodFiltered else periodFiltered.filter { it.type == selectedFilter }
+    }
+
+    val periodMealsCount = remember(periodFiltered, todaySummary, selectedPeriod) {
+        if (selectedPeriod == RoutinePeriodFilter.DAY) todaySummary.feedingsCount
+        else periodFiltered.count { it.type == RoutineType.FEEDING }
+    }
+    val periodSleepMinutes = remember(periodFiltered, todaySummary, selectedPeriod) {
+        if (selectedPeriod == RoutinePeriodFilter.DAY) todaySummary.sleepMinutes
+        else periodFiltered.filter { it.type == RoutineType.SLEEP }.sumOf { it.durationMinutes }
+    }
+    val periodDiapersCount = remember(periodFiltered, todaySummary, selectedPeriod) {
+        if (selectedPeriod == RoutinePeriodFilter.DAY) todaySummary.diapersCount
+        else periodFiltered.count { it.type == RoutineType.DIAPER }
+    }
+    val periodSuffix = when (selectedPeriod) {
+        RoutinePeriodFilter.DAY -> "hoje"
+        RoutinePeriodFilter.WEEK -> "7 dias"
+        RoutinePeriodFilter.MONTH -> "30 dias"
+        RoutinePeriodFilter.ALL -> "total"
     }
 
     val filterOptions = listOf(
         null to "Todas",
-        RoutineType.FEEDING to "Mamadas",
+        RoutineType.FEEDING to "Refeições",
         RoutineType.SLEEP to "Sono",
         RoutineType.DIAPER to "Fraldas",
         RoutineType.BATH to "Banhos",
@@ -110,18 +156,19 @@ fun RoutineScreen(
     ) {
         SubScreenTopBar(
             title = "Rotina",
-            subtitle = "Mamadas, sono, fraldas, banhos e medicamentos",
+            subtitle = "Refeições, sono, fraldas, banhos e medicamentos",
             onBack = onBack,
             onAddClick = { onQuickAdd(selectedFilter ?: RoutineType.FEEDING) },
             addContentDescription = "Registrar atividade na rotina",
             addTestTag = "add_routine_button"
         )
 
+        // Category chips
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(filterOptions) { (key, label) ->
@@ -135,6 +182,30 @@ fun RoutineScreen(
                         containerColor = NightNavy.copy(alpha = 0.75f),
                         labelColor = Color.White
                     )
+                )
+            }
+        }
+
+        // Period chips: Dia | Semana | Mês | Tudo
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(RoutinePeriodFilter.entries) { period ->
+                FilterChip(
+                    selected = selectedPeriod == period,
+                    onClick = { selectedPeriod = period },
+                    label = { Text(period.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Color.White,
+                        selectedLabelColor = InkNavyDark,
+                        containerColor = NightNavy.copy(alpha = 0.55f),
+                        labelColor = GoldLight
+                    ),
+                    modifier = Modifier.testTag("routine_period_${period.name.lowercase()}")
                 )
             }
         }
@@ -161,19 +232,19 @@ fun RoutineScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            BabyBottleIcon(size = 28.dp)
-                            Text("Mamadas", style = MaterialTheme.typography.labelSmall, color = InkNavyMuted)
-                            Text("${todaySummary.feedingsCount} hoje", style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
+                            MealsPlateIcon(size = 28.dp)
+                            Text("Refeições", style = MaterialTheme.typography.labelSmall, color = InkNavyMuted)
+                            Text("$periodMealsCount ($periodSuffix)", style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             SleepMoonIcon(size = 28.dp)
                             Text("Sono", style = MaterialTheme.typography.labelSmall, color = InkNavyMuted)
-                            Text(DateUtils.formatSleepDuration(todaySummary.sleepMinutes), style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
+                            Text(DateUtils.formatSleepDuration(periodSleepMinutes), style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             DiaperIcon(size = 28.dp)
                             Text("Fraldas", style = MaterialTheme.typography.labelSmall, color = InkNavyMuted)
-                            Text("${todaySummary.diapersCount} hoje", style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
+                            Text("$periodDiapersCount ($periodSuffix)", style = MaterialTheme.typography.titleSmall, color = InkNavyDark)
                         }
                     }
                 }
@@ -182,11 +253,11 @@ fun RoutineScreen(
             if (filtered.isEmpty()) {
                 item {
                     AthillaEmptyStateCard(
-                        title = "Nenhum registro na rotina",
-                        message = "Use o botão + para registrar mamadas, sono, trocas de fralda, banhos ou medicamentos.",
+                        title = "Nenhum registro encontrado",
+                        message = "Use o botão + para registrar refeições, sono, trocas de fralda, banhos ou medicamentos.",
                         actionLabel = "Registrar agora",
                         onAction = { onQuickAdd(selectedFilter ?: RoutineType.FEEDING) },
-                        icon = { BabyBottleIcon(size = 48.dp) }
+                        icon = { MealsPlateIcon(size = 48.dp) }
                     )
                 }
             } else {
@@ -203,7 +274,7 @@ fun RoutineScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             when (record.type) {
-                                RoutineType.FEEDING -> BabyBottleIcon(size = 34.dp)
+                                RoutineType.FEEDING -> MealsPlateIcon(size = 34.dp)
                                 RoutineType.SLEEP -> SleepMoonIcon(size = 34.dp)
                                 RoutineType.DIAPER -> DiaperIcon(size = 34.dp)
                                 RoutineType.BATH -> BathtubIcon(size = 34.dp)
@@ -211,31 +282,48 @@ fun RoutineScreen(
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                val titleText = if (record.type == RoutineType.FEEDING) {
+                                    buildMealRecordTitle(record)
+                                } else {
+                                    "${routineTypeTitle(record.type)} • ${record.subtype.ifBlank { "Registro" }}"
+                                }
                                 Text(
-                                    text = "${routineTypeTitle(record.type)} • ${record.subtype.ifBlank { "Registro" }}",
+                                    text = titleText,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = InkNavyDark
                                 )
-                                val detailParts = buildList {
-                                    if (record.durationMinutes > 0) {
-                                        add(
-                                            if (record.type == RoutineType.SLEEP) {
-                                                DateUtils.formatSleepDuration(record.durationMinutes)
-                                            } else {
-                                                "${record.durationMinutes} min"
-                                            }
-                                        )
+                                val detailParts = if (record.type == RoutineType.FEEDING) {
+                                    buildMealDetailParts(record)
+                                } else {
+                                    buildList {
+                                        if (record.durationMinutes > 0) {
+                                            add(
+                                                if (record.type == RoutineType.SLEEP) {
+                                                    DateUtils.formatSleepDuration(record.durationMinutes)
+                                                } else {
+                                                    "${record.durationMinutes} min"
+                                                }
+                                            )
+                                        }
+                                        if (record.volumeMl > 0) {
+                                            add("Dose: ${record.volumeMl}")
+                                        }
+                                        add(DateUtils.formatDateTime(record.timestampMillis))
                                     }
-                                    if (record.volumeMl > 0) {
-                                        add(if (record.type == RoutineType.FEEDING) "${record.volumeMl} ml" else "Dose: ${record.volumeMl}")
-                                    }
-                                    add(DateUtils.formatDateTime(record.timestampMillis))
                                 }
                                 Text(
                                     text = detailParts.joinToString("  •  "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = InkNavyMuted
                                 )
+                                if (record.type == RoutineType.FEEDING && record.reactions.isNotBlank()) {
+                                    Text(
+                                        text = "Reação / dificuldade: ${record.reactions}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = NightRoyal
+                                    )
+                                }
                                 if (record.notes.isNotBlank()) {
                                     Text(
                                         text = record.notes,
@@ -258,8 +346,49 @@ fun RoutineScreen(
     }
 }
 
+private fun buildMealRecordTitle(record: RoutineRecordEntity): String {
+    val category = record.resolvedMealCategory()
+    val categoryLabel = MealCategory.label(category)
+    return buildString {
+        append(categoryLabel)
+        if (category == MealCategory.LEITE_MATERNO && record.breastfeedingMode.isNotBlank()) {
+            append(" (${BreastfeedingMode.label(record.breastfeedingMode)})")
+        }
+        when {
+            record.foodName.isNotBlank() -> {
+                append(" • ")
+                append(record.foodName)
+            }
+            record.subtype.isNotBlank() &&
+                !record.subtype.startsWith(categoryLabel, ignoreCase = true) -> {
+                append(" • ")
+                append(record.subtype)
+            }
+        }
+    }
+}
+
+private fun buildMealDetailParts(record: RoutineRecordEntity): List<String> = buildList {
+    val category = record.resolvedMealCategory()
+    val consumed = record.resolvedQuantity()
+    val unit = record.resolvedUnit()
+    if (category == MealCategory.MAMADEIRA && record.offeredVolumeMl > 0) {
+        if (consumed > 0.0) {
+            add("Consumido ${consumed.toInt()} ml de ${record.offeredVolumeMl} ml")
+        } else {
+            add("Oferecido ${record.offeredVolumeMl} ml")
+        }
+    } else if (consumed > 0.0) {
+        add(MealUnit.formatAmount(consumed, unit))
+    }
+    if (record.durationMinutes > 0) {
+        add("${record.durationMinutes} min")
+    }
+    add(DateUtils.formatDateTime(record.timestampMillis))
+}
+
 private fun routineTypeTitle(type: String): String = when (type) {
-    RoutineType.FEEDING -> "Mamada"
+    RoutineType.FEEDING -> "Refeições"
     RoutineType.SLEEP -> "Sono"
     RoutineType.DIAPER -> "Fralda"
     RoutineType.BATH -> "Banho"

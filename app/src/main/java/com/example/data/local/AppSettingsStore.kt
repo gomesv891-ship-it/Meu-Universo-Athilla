@@ -71,6 +71,11 @@ data class AppSettings(
     val specialDatesSound: NotificationSoundOption? = null,
     val vibrationEnabled: Boolean = true,
 
+    // Shopping / Restock reminders
+    val restockRemindersEnabled: Boolean = true,
+    val restockReminderHour: Int = 10,
+    val restockReminderMinute: Int = 0,
+
     // Privacy & Security
     val appLockEnabled: Boolean = false,
     val useBiometric: Boolean = true,
@@ -116,26 +121,64 @@ data class AppSettings(
         "%02d:%02d".format(reminderHour.coerceIn(0, 23), reminderMinute.coerceIn(0, 59))
 }
 
-class AppSettingsStore(context: Context) {
+class AppSettingsStore(
+    context: Context,
+    preloadAsync: Boolean = false
+) {
 
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
-    private val _settings = MutableStateFlow(load())
+    @Volatile
+    private var hasMutatedInMemory = false
+
+    @Volatile
+    private var hydratedFromDisk = !preloadAsync
+
+    private val _settings = MutableStateFlow(if (preloadAsync) AppSettings() else load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    /**
+     * Loads persisted settings from SharedPreferences (safe to call from Dispatchers.IO).
+     * Never overwrites settings if the user already mutated them in memory before hydration completed.
+     */
+    fun loadFromDisk(): AppSettings {
+        if (hydratedFromDisk) return _settings.value
+        val diskSettings = load()
+        synchronized(this) {
+            if (!hasMutatedInMemory && !hydratedFromDisk) {
+                _settings.value = diskSettings
+            }
+            hydratedFromDisk = true
+        }
+        return _settings.value
+    }
 
     fun current(): AppSettings = _settings.value
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings {
-        val updated = transform(_settings.value)
-        save(updated)
-        _settings.value = updated
-        return updated
+        return synchronized(this) {
+            if (!hydratedFromDisk) {
+                _settings.value = load()
+                hydratedFromDisk = true
+            }
+            hasMutatedInMemory = true
+            val updated = transform(_settings.value)
+            save(updated)
+            _settings.value = updated
+            updated
+        }
     }
 
     fun replace(newSettings: AppSettings) {
-        save(newSettings)
-        _settings.value = newSettings
+        synchronized(this) {
+            hasMutatedInMemory = true
+            hydratedFromDisk = true
+            save(newSettings)
+            _settings.value = newSettings
+        }
     }
 
     fun appendBackupHistory(entry: BackupHistoryEntry) {
@@ -196,6 +239,9 @@ class AppSettingsStore(context: Context) {
             medicationsSound = prefs.getString("medications_sound", null)?.let { NotificationSoundOption.fromId(it) },
             specialDatesSound = prefs.getString("special_dates_sound", null)?.let { NotificationSoundOption.fromId(it) },
             vibrationEnabled = prefs.getBoolean("vibration_enabled", true),
+            restockRemindersEnabled = prefs.getBoolean("restock_reminders_enabled", true),
+            restockReminderHour = prefs.getInt("restock_reminder_hour", 10),
+            restockReminderMinute = prefs.getInt("restock_reminder_minute", 0),
             appLockEnabled = prefs.getBoolean("app_lock_enabled", false),
             useBiometric = prefs.getBoolean("use_biometric", true),
             pinHash = prefs.getString("pin_hash", "") ?: "",
@@ -227,6 +273,9 @@ class AppSettingsStore(context: Context) {
             putString("medications_sound", s.medicationsSound?.id)
             putString("special_dates_sound", s.specialDatesSound?.id)
             putBoolean("vibration_enabled", s.vibrationEnabled)
+            putBoolean("restock_reminders_enabled", s.restockRemindersEnabled)
+            putInt("restock_reminder_hour", s.restockReminderHour)
+            putInt("restock_reminder_minute", s.restockReminderMinute)
             putBoolean("app_lock_enabled", s.appLockEnabled)
             putBoolean("use_biometric", s.useBiometric)
             putString("pin_hash", s.pinHash)
@@ -298,6 +347,9 @@ class AppSettingsStore(context: Context) {
         put("medicationsSound", s.medicationsSound?.id ?: JSONObject.NULL)
         put("specialDatesSound", s.specialDatesSound?.id ?: JSONObject.NULL)
         put("vibrationEnabled", s.vibrationEnabled)
+        put("restockRemindersEnabled", s.restockRemindersEnabled)
+        put("restockReminderHour", s.restockReminderHour)
+        put("restockReminderMinute", s.restockReminderMinute)
         put("showQuickRegisterOnStart", s.showQuickRegisterOnStart)
         put("starrySparkleIntensity", s.starrySparkleIntensity)
         put("compactCards", s.compactCards)
@@ -327,6 +379,9 @@ class AppSettingsStore(context: Context) {
             medicationsSound = optSound("medicationsSound"),
             specialDatesSound = optSound("specialDatesSound"),
             vibrationEnabled = json.optBoolean("vibrationEnabled", current.vibrationEnabled),
+            restockRemindersEnabled = json.optBoolean("restockRemindersEnabled", current.restockRemindersEnabled),
+            restockReminderHour = json.optInt("restockReminderHour", current.restockReminderHour),
+            restockReminderMinute = json.optInt("restockReminderMinute", current.restockReminderMinute),
             showQuickRegisterOnStart = json.optBoolean("showQuickRegisterOnStart", current.showQuickRegisterOnStart),
             starrySparkleIntensity = json.optBoolean("starrySparkleIntensity", current.starrySparkleIntensity),
             compactCards = json.optBoolean("compactCards", current.compactCards),

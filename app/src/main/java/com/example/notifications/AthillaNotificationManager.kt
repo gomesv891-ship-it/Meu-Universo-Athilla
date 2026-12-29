@@ -5,11 +5,14 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -26,8 +29,12 @@ import com.example.data.local.DiaryCategory
 import com.example.data.local.NotificationCategory
 import com.example.data.local.NotificationSoundOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 data class NotificationScheduleStatus(
@@ -37,9 +44,19 @@ data class NotificationScheduleStatus(
     val errorMessage: String? = null
 )
 
+data class SoundPreviewResult(
+    val started: Boolean,
+    val option: NotificationSoundOption,
+    val isSilent: Boolean = false,
+    val deviceVolumeZero: Boolean = false,
+    val message: String
+)
+
 object AthillaNotificationManager {
 
     private const val TAG = "AthillaNotifications"
+    // Revision suffix ensures devices upgrade past previously cached NotificationChannels
+    private const val CHANNEL_REVISION = "r2"
 
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_BODY = "extra_body"
@@ -50,6 +67,11 @@ object AthillaNotificationManager {
     const val EXTRA_MED_MINUTE = "extra_med_minute"
 
     private var previewPlayer: MediaPlayer? = null
+    private var previewRingtone: Ringtone? = null
+    private val testNotificationCounter = AtomicInteger(1)
+
+    private val _playingSound = MutableStateFlow<NotificationSoundOption?>(null)
+    val playingSound: StateFlow<NotificationSoundOption?> = _playingSound.asStateFlow()
 
     fun hasRuntimePermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -70,56 +92,181 @@ object AthillaNotificationManager {
         return hasRuntimePermission(context) && areSystemNotificationsEnabled(context)
     }
 
+    fun rawResIdFor(option: NotificationSoundOption): Int? = when (option) {
+        NotificationSoundOption.SININHO -> R.raw.sound_sininho
+        NotificationSoundOption.ESTRELINHA -> R.raw.sound_estrelinha
+        NotificationSoundOption.CAIXINHA -> R.raw.sound_caixinha
+        NotificationSoundOption.CLASSICO -> R.raw.sound_classico
+        NotificationSoundOption.DEFAULT, NotificationSoundOption.SILENT -> null
+    }
+
     fun soundUriFor(context: Context, option: NotificationSoundOption): Uri? {
-        val pkg = context.packageName
+        val rawId = rawResIdFor(option)
+        if (rawId != null) {
+            return Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/$rawId")
+        }
         return when (option) {
-            NotificationSoundOption.SININHO -> Uri.parse("android.resource://$pkg/${R.raw.sound_sininho}")
-            NotificationSoundOption.ESTRELINHA -> Uri.parse("android.resource://$pkg/${R.raw.sound_estrelinha}")
-            NotificationSoundOption.CAIXINHA -> Uri.parse("android.resource://$pkg/${R.raw.sound_caixinha}")
-            NotificationSoundOption.CLASSICO -> Uri.parse("android.resource://$pkg/${R.raw.sound_classico}")
-            NotificationSoundOption.DEFAULT -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            NotificationSoundOption.DEFAULT -> {
+                runCatching {
+                    RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_NOTIFICATION)
+                }.getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }
             NotificationSoundOption.SILENT -> null
+            else -> null
         }
     }
 
     fun stopSoundPreview() {
         runCatching {
-            previewPlayer?.stop()
-            previewPlayer?.release()
+            previewPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.reset()
+                mp.release()
+            }
         }
         previewPlayer = null
+        runCatching {
+            previewRingtone?.stop()
+        }
+        previewRingtone = null
+        _playingSound.value = null
     }
 
-    fun previewSound(context: Context, option: NotificationSoundOption): Boolean {
+    fun previewSound(context: Context, option: NotificationSoundOption): SoundPreviewResult {
+        val appContext = context.applicationContext
+        val wasPlayingSame = _playingSound.value == option
         stopSoundPreview()
-        if (option == NotificationSoundOption.SILENT) return true
-        val uri = soundUriFor(context, option) ?: return false
-        return runCatching {
+
+        if (wasPlayingSame) {
+            return SoundPreviewResult(
+                started = false,
+                option = option,
+                message = "Reprodução interrompida."
+            )
+        }
+
+        if (option == NotificationSoundOption.SILENT) {
+            return SoundPreviewResult(
+                started = true,
+                option = option,
+                isSilent = true,
+                message = "Sem som selecionado — os lembretes serão silenciosos."
+            )
+        }
+
+        val audioManager = appContext.getSystemService(AudioManager::class.java)
+        val mediaVolZero = audioManager != null &&
+            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+
+        val rawId = rawResIdFor(option)
+        val previewAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+        // 1. Primary path: MediaPlayer via raw resource FD (for bundled chimes) or system URI (for DEFAULT)
+        val playerResult = runCatching {
             val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(context.applicationContext, uri)
+                setAudioAttributes(previewAttrs)
+                if (rawId != null) {
+                    val afd = runCatching { appContext.resources.openRawResourceFd(rawId) }.getOrNull()
+                    if (afd != null) {
+                        try {
+                            setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                        } finally {
+                            afd.close()
+                        }
+                    } else {
+                        val cacheFile = java.io.File(appContext.cacheDir, "athilla_preview_${option.id}.wav")
+                        if (!cacheFile.exists() || cacheFile.length() == 0L) {
+                            appContext.resources.openRawResource(rawId).use { input ->
+                                cacheFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        setDataSource(cacheFile.absolutePath)
+                    }
+                } else {
+                    val uri = soundUriFor(appContext, option)
+                        ?: error("Som padrão do aparelho indisponível.")
+                    setDataSource(appContext, uri)
+                }
+                setVolume(1.0f, 1.0f)
                 setOnCompletionListener { mp ->
                     runCatching { mp.release() }
-                    if (previewPlayer === mp) previewPlayer = null
+                    if (previewPlayer === mp) {
+                        previewPlayer = null
+                        _playingSound.value = null
+                    }
                 }
-                setOnErrorListener { mp, _, _ ->
+                setOnErrorListener { mp, what, extra ->
+                    Log.e(TAG, "Erro MediaPlayer (${option.id}): what=$what extra=$extra")
                     runCatching { mp.release() }
-                    if (previewPlayer === mp) previewPlayer = null
+                    if (previewPlayer === mp) {
+                        previewPlayer = null
+                        _playingSound.value = null
+                    }
                     true
                 }
                 prepare()
                 start()
             }
             previewPlayer = player
+            _playingSound.value = option
             true
-        }.onFailure {
-            Log.w(TAG, "Falha ao pré-visualizar som ${option.id}: ${it.message}")
-        }.getOrDefault(false)
+        }
+
+        if (playerResult.isSuccess) {
+            val msg = if (mediaVolZero) {
+                "Reproduzindo \"${option.label}\" (o volume de mídia do aparelho está zerado — aumente o volume para ouvir)."
+            } else {
+                "Reproduzindo: ${option.label}"
+            }
+            return SoundPreviewResult(
+                started = true,
+                option = option,
+                deviceVolumeZero = mediaVolZero,
+                message = msg
+            )
+        }
+
+        // 2. Fallback for system DEFAULT ringtone via RingtoneManager (handles OEM content URI restrictions)
+        if (option == NotificationSoundOption.DEFAULT) {
+            val ringtoneOk = runCatching {
+                val uri = soundUriFor(appContext, option)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val ringtone = RingtoneManager.getRingtone(appContext, uri)
+                    ?: error("RingtoneManager retornou nulo.")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone.audioAttributes = previewAttrs
+                }
+                ringtone.play()
+                previewRingtone = ringtone
+                _playingSound.value = option
+                true
+            }.getOrDefault(false)
+
+            if (ringtoneOk) {
+                val msg = if (mediaVolZero) {
+                    "Reproduzindo som padrão (aumente o volume do aparelho para ouvir)."
+                } else {
+                    "Reproduzindo: ${option.label}"
+                }
+                return SoundPreviewResult(
+                    started = true,
+                    option = option,
+                    deviceVolumeZero = mediaVolZero,
+                    message = msg
+                )
+            }
+        }
+
+        val err = playerResult.exceptionOrNull()
+        Log.e(TAG, "Falha ao reproduzir som ${option.id}: ${err?.message}", err)
+        return SoundPreviewResult(
+            started = false,
+            option = option,
+            message = "Não foi possível reproduzir \"${option.label}\": ${err?.message ?: "verifique o áudio do aparelho."}"
+        )
     }
 
     fun channelIdFor(
@@ -128,13 +275,14 @@ object AthillaNotificationManager {
         vibrationEnabled: Boolean
     ): String {
         val vibFlag = if (vibrationEnabled) "1" else "0"
-        return "athilla_${category.key}_${sound.id}_v$vibFlag"
+        return "athilla_${category.key}_${sound.id}_v${vibFlag}_$CHANNEL_REVISION"
     }
 
     /**
      * Ensures a NotificationChannel exists with the exact chosen sound and vibration.
-     * Because Android locks channel sound/vibration after initial creation, we version channel IDs
-     * per (category, sound, vibration) and prune outdated channels for the same category.
+     * Because Android locks a channel's sound/vibration once created, we encode
+     * (category, sound, vibration, revision) in the channel ID and migrate user-configured
+     * visibility/badge/lights/DND preferences from the previous channel before pruning stale IDs.
      */
     fun ensureChannel(
         context: Context,
@@ -149,14 +297,11 @@ object AthillaNotificationManager {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm != null) {
                 val prefix = "athilla_${category.key}_"
-                nm.notificationChannels
-                    .filter { it.id.startsWith(prefix) && it.id != channelId }
-                    .forEach { oldChannel ->
-                        runCatching { nm.deleteNotificationChannel(oldChannel.id) }
-                    }
+                val existingCategoryChannels = nm.notificationChannels.filter { it.id.startsWith(prefix) }
+                val previousChannel = existingCategoryChannels.firstOrNull { it.id != channelId }
 
                 if (nm.getNotificationChannel(channelId) == null) {
-                    val importance = if (sound == NotificationSoundOption.SILENT && !vib) {
+                    val targetImportance = if (sound == NotificationSoundOption.SILENT && !vib) {
                         NotificationManager.IMPORTANCE_LOW
                     } else {
                         NotificationManager.IMPORTANCE_HIGH
@@ -164,12 +309,19 @@ object AthillaNotificationManager {
                     val channel = NotificationChannel(
                         channelId,
                         "Athilla • ${category.title}",
-                        importance
+                        targetImportance
                     ).apply {
                         description = category.description
                         enableVibration(vib)
                         if (vib) {
                             vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+                        }
+                        // Preserve user's non-audio channel preferences if previously customized
+                        if (previousChannel != null) {
+                            enableLights(previousChannel.shouldShowLights())
+                            lightColor = previousChannel.lightColor
+                            setShowBadge(previousChannel.canShowBadge())
+                            lockscreenVisibility = previousChannel.lockscreenVisibility
                         }
                         val soundUri = soundUriFor(context, sound)
                         if (soundUri != null) {
@@ -184,6 +336,13 @@ object AthillaNotificationManager {
                     }
                     nm.createNotificationChannel(channel)
                 }
+
+                // Prune stale channels for the same category so Settings shows a single clean channel
+                existingCategoryChannels
+                    .filter { it.id != channelId }
+                    .forEach { oldChannel ->
+                        runCatching { nm.deleteNotificationChannel(oldChannel.id) }
+                    }
             }
         }
         return channelId
@@ -222,7 +381,9 @@ object AthillaNotificationManager {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
                 .setContentIntent(contentPendingIntent)
                 .setPriority(
                     if (sound == NotificationSoundOption.SILENT && !settings.vibrationEnabled) {
@@ -231,6 +392,10 @@ object AthillaNotificationManager {
                         NotificationCompat.PRIORITY_HIGH
                     }
                 )
+
+            if (sound == NotificationSoundOption.SILENT && !settings.vibrationEnabled) {
+                builder.setSilent(true)
+            }
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 val soundUri = soundUriFor(context, sound)
@@ -244,7 +409,9 @@ object AthillaNotificationManager {
                 }
             }
 
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            val nmCompat = NotificationManagerCompat.from(context)
+            nmCompat.cancel(notificationId)
+            nmCompat.notify(notificationId, builder.build())
         }
     }
 
@@ -265,8 +432,33 @@ object AthillaNotificationManager {
             NotificationCategory.SPECIAL_DATES ->
                 "Datas especiais • $safeName" to "Amanhã é um dia especial: mais um mês de $safeName!"
         }
-        val testId = 90_000 + category.ordinal
+        val testId = 90_000 + category.ordinal * 100 + (testNotificationCounter.getAndIncrement() % 90)
         return postNotificationNow(context, category, title, body, testId, settings)
+    }
+
+    fun sendRestockTestNotification(
+        context: Context,
+        settings: AppSettings,
+        babyName: String,
+        lowStockNames: List<String>
+    ): Result<Unit> {
+        val safeName = babyName.ifBlank { "Athilla" }
+        val body = if (lowStockNames.isNotEmpty()) {
+            val preview = lowStockNames.take(3).joinToString(", ")
+            val extra = if (lowStockNames.size > 3) " e mais ${lowStockNames.size - 3}" else ""
+            "Estoque baixo para $safeName: $preview$extra. Confira a lista de reposição!"
+        } else {
+            "Lembrete de reposição ativo: você será avisada sempre que um produto do $safeName estiver acabando."
+        }
+        val testId = 95_000 + (testNotificationCounter.getAndIncrement() % 90)
+        return postNotificationNow(
+            context = context,
+            category = NotificationCategory.AGENDA,
+            title = "Reposição • $safeName",
+            body = body,
+            notificationId = testId,
+            settings = settings
+        )
     }
 
     /**
@@ -494,6 +686,27 @@ object AthillaNotificationManager {
                     category = NotificationCategory.SPECIAL_DATES,
                     title = "Dia especial • $babyName",
                     body = "Hoje é uma data especial cadastrada no Meu Diário: ${entry.title}."
+                )
+            }
+        }
+
+        // 6. Reposição de Compras (itens do Estoque em Casa abaixo ou igual à quantidade mínima)
+        if (settings.restockRemindersEnabled) {
+            val lowStockItems = db.homeInventoryDao().getAllOnce().filter { it.isLowStock }
+            if (lowStockItems.isNotEmpty()) {
+                val preview = lowStockItems.take(3).joinToString(", ") { it.name }
+                val extra = if (lowStockItems.size > 3) " e mais ${lowStockItems.size - 3}" else ""
+                val trigger = nextOccurrenceOfTime(
+                    settings.restockReminderHour,
+                    settings.restockReminderMinute,
+                    now
+                )
+                scheduleItem(
+                    requestCode = 50_001,
+                    triggerAtMillis = trigger,
+                    category = NotificationCategory.AGENDA,
+                    title = "Reposição • $babyName",
+                    body = "Produtos acabando no estoque: $preview$extra."
                 )
             }
         }

@@ -38,28 +38,45 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AgendaEventEntity
+import com.example.data.local.BreastfeedingMode
+import com.example.data.local.MealCategory
+import com.example.data.local.MealUnit
 import com.example.data.local.RoutineRecordEntity
 import com.example.data.local.RoutineType
 import com.example.data.local.VaccineEntity
+import com.example.data.local.defaultBirthDateMillis
 import com.example.ui.theme.CardMidPearl
 import com.example.ui.theme.CardTopIce
 import com.example.ui.theme.GoldBright
+import com.example.ui.theme.GoldLight
 import com.example.ui.theme.InkNavyDark
 import com.example.ui.theme.InkNavyMuted
 import com.example.ui.theme.NightRoyal
 import com.example.util.DateUtils
+import com.example.util.rememberCurrentLocalDateMillis
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoutineEntryDialog(
     initialType: String,
     existingRecord: RoutineRecordEntity? = null,
+    babyBirthDateMillis: Long = defaultBirthDateMillis(),
     onDismiss: () -> Unit,
     onSave: (RoutineRecordEntity) -> Unit
 ) {
     val type = existingRecord?.type ?: initialType
+
+    if (type == RoutineType.FEEDING) {
+        MealEntryDialog(
+            existingRecord = existingRecord,
+            babyBirthDateMillis = babyBirthDateMillis,
+            onDismiss = onDismiss,
+            onSave = onSave
+        )
+        return
+    }
+
     val subtypeOptions = when (type) {
-        RoutineType.FEEDING -> listOf("Peito esquerdo", "Peito direito", "Mamadeira", "Fórmula")
         RoutineType.SLEEP -> listOf("Soneca", "Sono noturno", "Colo")
         RoutineType.DIAPER -> listOf("Xixi", "Cocô", "Ambos", "Seca")
         RoutineType.BATH -> listOf("Banho relaxante", "Banho de sol", "Higiene")
@@ -87,7 +104,6 @@ fun RoutineEntryDialog(
         mutableStateOf(
             when (type) {
                 RoutineType.SLEEP -> ((existingRecord?.durationMinutes ?: 60) % 60).toString()
-                RoutineType.FEEDING -> (existingRecord?.durationMinutes ?: 20).toString()
                 RoutineType.BATH -> (existingRecord?.durationMinutes ?: 15).toString()
                 else -> "0"
             }
@@ -96,7 +112,6 @@ fun RoutineEntryDialog(
     var volumeText by remember {
         mutableStateOf(
             when (type) {
-                RoutineType.FEEDING -> (existingRecord?.volumeMl ?: 120).takeIf { it > 0 }?.toString() ?: ""
                 RoutineType.MEDICATION -> (existingRecord?.volumeMl ?: 5).takeIf { it > 0 }?.toString() ?: ""
                 else -> ""
             }
@@ -105,7 +120,6 @@ fun RoutineEntryDialog(
     var notes by remember { mutableStateOf(existingRecord?.notes ?: "") }
 
     val dialogTitle = when (type) {
-        RoutineType.FEEDING -> if (existingRecord == null) "Registrar Mamada" else "Editar Mamada"
         RoutineType.SLEEP -> if (existingRecord == null) "Registrar Sono" else "Editar Sono"
         RoutineType.DIAPER -> if (existingRecord == null) "Registrar Fralda" else "Editar Fralda"
         RoutineType.BATH -> if (existingRecord == null) "Registrar Banho" else "Editar Banho"
@@ -119,7 +133,6 @@ fun RoutineEntryDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (type) {
-                    RoutineType.FEEDING -> BabyBottleIcon(size = 28.dp)
                     RoutineType.SLEEP -> SleepMoonIcon(size = 28.dp)
                     RoutineType.DIAPER -> DiaperIcon(size = 28.dp)
                     RoutineType.BATH -> BathtubIcon(size = 28.dp)
@@ -207,7 +220,7 @@ fun RoutineEntryDialog(
                     }
                 }
 
-                if (type == RoutineType.FEEDING || type == RoutineType.BATH) {
+                if (type == RoutineType.BATH) {
                     OutlinedTextField(
                         value = minutesText,
                         onValueChange = { minutesText = it.filter(Char::isDigit).take(3) },
@@ -218,13 +231,11 @@ fun RoutineEntryDialog(
                     )
                 }
 
-                if (type == RoutineType.FEEDING || type == RoutineType.MEDICATION) {
+                if (type == RoutineType.MEDICATION) {
                     OutlinedTextField(
                         value = volumeText,
                         onValueChange = { volumeText = it.filter(Char::isDigit).take(4) },
-                        label = {
-                            Text(if (type == RoutineType.FEEDING) "Volume (ml - opcional)" else "Dose (ml ou gotas)")
-                        },
+                        label = { Text("Dose (ml ou gotas)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -246,7 +257,7 @@ fun RoutineEntryDialog(
                 onClick = {
                     val totalDuration = when (type) {
                         RoutineType.SLEEP -> (hoursText.toIntOrNull() ?: 0) * 60 + (minutesText.toIntOrNull() ?: 0)
-                        RoutineType.FEEDING, RoutineType.BATH -> minutesText.toIntOrNull() ?: 0
+                        RoutineType.BATH -> minutesText.toIntOrNull() ?: 0
                         else -> 0
                     }
                     val finalSubtype = if (type == RoutineType.MEDICATION && subtype == "Outro" && customMedName.isNotBlank()) {
@@ -263,6 +274,420 @@ fun RoutineEntryDialog(
                             volumeMl = volumeText.toIntOrNull() ?: 0,
                             subtype = finalSubtype,
                             notes = notes.trim()
+                        )
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = NightRoyal),
+                modifier = Modifier.testTag("save_routine_button")
+            ) {
+                Text("Salvar", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = InkNavyMuted)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MealEntryDialog(
+    existingRecord: RoutineRecordEntity?,
+    babyBirthDateMillis: Long,
+    onDismiss: () -> Unit,
+    onSave: (RoutineRecordEntity) -> Unit
+) {
+    val todayMillis = rememberCurrentLocalDateMillis()
+    val ageMonths = remember(babyBirthDateMillis, todayMillis) {
+        DateUtils.calculateBabyAgeMonths(babyBirthDateMillis, todayMillis)
+    }
+    val primaryCategories = remember(ageMonths) {
+        MealCategory.primaryCategoriesForAgeMonths(ageMonths)
+    }
+    val secondaryCategories = remember(ageMonths) {
+        MealCategory.secondaryCategoriesForAgeMonths(ageMonths)
+    }
+
+    val initialCategory = remember(existingRecord) {
+        existingRecord?.resolvedMealCategory() ?: primaryCategories.first()
+    }
+    var mealCategory by remember { mutableStateOf(initialCategory) }
+    var showAllCategories by remember {
+        mutableStateOf(initialCategory in secondaryCategories)
+    }
+    var breastfeedingMode by remember {
+        mutableStateOf(
+            existingRecord?.breastfeedingMode?.ifBlank {
+                if (existingRecord.subtype.lowercase().contains("ordenhado")) BreastfeedingMode.ORDENHADO
+                else BreastfeedingMode.DIRETA
+            } ?: BreastfeedingMode.DIRETA
+        )
+    }
+    var foodName by remember { mutableStateOf(existingRecord?.foodName ?: "") }
+
+    val initialTimestamp = existingRecord?.timestampMillis ?: System.currentTimeMillis()
+    var dateText by remember { mutableStateOf(DateUtils.formatDayMonthYear(initialTimestamp)) }
+    var timeText by remember { mutableStateOf(DateUtils.formatTime(initialTimestamp)) }
+
+    var quantityText by remember {
+        val qty = existingRecord?.resolvedQuantity() ?: 0.0
+        mutableStateOf(
+            if (qty > 0.0) {
+                if (qty % 1.0 == 0.0) qty.toInt().toString() else qty.toString()
+            } else {
+                ""
+            }
+        )
+    }
+    var quantityUnit by remember {
+        mutableStateOf(
+            existingRecord?.resolvedUnit() ?: MealCategory.defaultUnit(initialCategory)
+        )
+    }
+    var offeredVolumeText by remember {
+        val offered = existingRecord?.offeredVolumeMl ?: 0
+        mutableStateOf(if (offered > 0) offered.toString() else "")
+    }
+    var durationMinutesText by remember {
+        val dur = existingRecord?.durationMinutes ?: 0
+        mutableStateOf(if (dur > 0) dur.toString() else "")
+    }
+    var reactions by remember { mutableStateOf(existingRecord?.reactions ?: "") }
+    var notes by remember { mutableStateOf(existingRecord?.notes ?: "") }
+
+    val visibleCategories = if (showAllCategories) MealCategory.all else primaryCategories
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardMidPearl,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MealsPlateIcon(size = 30.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = if (existingRecord == null) "Registrar Refeição" else "Editar Refeição",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = InkNavyDark
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Phase-adapted neutral info note (informative only, never a medical diagnosis)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = GoldLight.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = MealCategory.phaseContextLabel(ageMonths),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkNavyDark,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+
+                Text(
+                    text = "Tipo de alimento",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkNavyMuted
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    visibleCategories.forEach { cat ->
+                        val selected = mealCategory == cat
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                mealCategory = cat
+                                quantityUnit = MealCategory.defaultUnit(cat)
+                            },
+                            label = { Text(MealCategory.label(cat)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NightRoyal,
+                                selectedLabelColor = Color.White,
+                                containerColor = CardTopIce,
+                                labelColor = InkNavyDark
+                            ),
+                            modifier = Modifier.testTag("meal_cat_$cat")
+                        )
+                    }
+                }
+
+                if (secondaryCategories.isNotEmpty()) {
+                    TextButton(
+                        onClick = { showAllCategories = !showAllCategories },
+                        modifier = Modifier.testTag("toggle_all_meal_categories")
+                    ) {
+                        Text(
+                            text = if (showAllCategories) {
+                                "Mostrar apenas categorias da fase atual"
+                            } else {
+                                "Ver outras categorias (+${secondaryCategories.size})"
+                            },
+                            color = NightRoyal,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Leite materno specific mode: Amamentação direta vs Leite ordenhado
+                if (mealCategory == MealCategory.LEITE_MATERNO) {
+                    Text(
+                        text = "Forma de oferta",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkNavyMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        BreastfeedingMode.all.forEach { mode ->
+                            FilterChip(
+                                selected = breastfeedingMode == mode,
+                                onClick = { breastfeedingMode = mode },
+                                label = { Text(BreastfeedingMode.label(mode)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NightRoyal,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = CardTopIce,
+                                    labelColor = InkNavyDark
+                                ),
+                                modifier = Modifier.testTag("breast_mode_$mode")
+                            )
+                        }
+                    }
+
+                    if (breastfeedingMode == BreastfeedingMode.DIRETA) {
+                        OutlinedTextField(
+                            value = durationMinutesText,
+                            onValueChange = { durationMinutesText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Duração (minutos - opcional)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                // Mamadeira specific: Volume oferecido + Volume consumido
+                if (mealCategory == MealCategory.MAMADEIRA) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = offeredVolumeText,
+                            onValueChange = { offeredVolumeText = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Oferecido (ml)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bottle_offered_input")
+                        )
+                        OutlinedTextField(
+                            value = quantityText,
+                            onValueChange = { quantityText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
+                            label = { Text("Consumido (ml)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bottle_consumed_input")
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = foodName,
+                    onValueChange = { foodName = it },
+                    label = {
+                        Text(
+                            when (mealCategory) {
+                                MealCategory.LEITE_MATERNO -> "Detalhe (ex: peito esquerdo/direito - opcional)"
+                                MealCategory.FORMULA -> "Nome da fórmula (opcional)"
+                                MealCategory.MAMADEIRA -> "Conteúdo (ex: leite materno ou fórmula)"
+                                MealCategory.AGUA -> "Detalhe (ex: água filtrada - opcional)"
+                                else -> "Nome do alimento (ex: banana, papinha de abóbora)"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("meal_food_name_input")
+                )
+
+                // Date & Time
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = dateText,
+                        onValueChange = { dateText = it.take(10) },
+                        label = { Text("Data (dd/MM/aaaa)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.25f)
+                    )
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it.take(5) },
+                        label = { Text("Horário (HH:mm)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Quantity & Unit (for all categories except Mamadeira which already captures offered/consumed ml)
+                if (mealCategory != MealCategory.MAMADEIRA) {
+                    OutlinedTextField(
+                        value = quantityText,
+                        onValueChange = { quantityText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) },
+                        label = {
+                            Text(
+                                if (mealCategory == MealCategory.LEITE_MATERNO && breastfeedingMode == BreastfeedingMode.DIRETA) {
+                                    "Quantidade consumida (opcional)"
+                                } else {
+                                    "Quantidade consumida"
+                                }
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("meal_quantity_input")
+                    )
+
+                    Text(
+                        text = "Unidade de medida",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InkNavyMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        MealUnit.all.forEach { unit ->
+                            FilterChip(
+                                selected = quantityUnit == unit,
+                                onClick = { quantityUnit = unit },
+                                label = { Text(unit) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NightRoyal,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = CardTopIce,
+                                    labelColor = InkNavyDark
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Reactions or feeding difficulties
+                Text(
+                    text = "Reações ou dificuldades alimentares (opcional)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = InkNavyMuted
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MealCategory.quickReactions.forEach { tag ->
+                        val selected = reactions.equals(tag, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { reactions = if (selected) "" else tag },
+                            label = { Text(tag) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldBright,
+                                selectedLabelColor = InkNavyDark,
+                                containerColor = CardTopIce,
+                                labelColor = InkNavyDark
+                            )
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reactions,
+                    onValueChange = { reactions = it },
+                    label = { Text("Descrever reação ou dificuldade (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("meal_reactions_input")
+                )
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Observações") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsedTs = DateUtils.parseDateTimeInput(dateText, timeText)
+                        ?: existingRecord?.timestampMillis
+                        ?: System.currentTimeMillis()
+                    val parsedQty = quantityText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val finalUnit = if (mealCategory == MealCategory.MAMADEIRA) MealUnit.ML else quantityUnit
+                    val finalVolumeMl = if (finalUnit == MealUnit.ML) parsedQty.toInt() else 0
+                    val finalOffered = if (mealCategory == MealCategory.MAMADEIRA) {
+                        offeredVolumeText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    } else {
+                        0
+                    }
+                    val finalBreastMode = if (mealCategory == MealCategory.LEITE_MATERNO) breastfeedingMode else ""
+                    val finalDuration = if (mealCategory == MealCategory.LEITE_MATERNO && breastfeedingMode == BreastfeedingMode.DIRETA) {
+                        durationMinutesText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    } else {
+                        0
+                    }
+                    val summarySubtype = buildString {
+                        append(MealCategory.label(mealCategory))
+                        if (mealCategory == MealCategory.LEITE_MATERNO) {
+                            append(" (${BreastfeedingMode.label(breastfeedingMode)})")
+                        }
+                        if (foodName.isNotBlank()) {
+                            append(" • ")
+                            append(foodName.trim())
+                        }
+                    }
+                    onSave(
+                        RoutineRecordEntity(
+                            id = existingRecord?.id ?: 0L,
+                            type = RoutineType.FEEDING,
+                            timestampMillis = parsedTs,
+                            durationMinutes = finalDuration,
+                            volumeMl = finalVolumeMl,
+                            subtype = summarySubtype,
+                            notes = notes.trim(),
+                            mealCategory = mealCategory,
+                            foodName = foodName.trim(),
+                            quantity = parsedQty,
+                            quantityUnit = finalUnit,
+                            breastfeedingMode = finalBreastMode,
+                            offeredVolumeMl = finalOffered,
+                            reactions = reactions.trim()
                         )
                     )
                 },

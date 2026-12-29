@@ -96,6 +96,7 @@ import com.example.util.DateUtils
 import com.example.util.DiaryMediaStore
 import com.example.util.LocalBackupManager
 import com.example.util.StorageReport
+import com.example.util.rememberCurrentLocalDateMillis
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -148,6 +149,7 @@ fun SettingsScreen(
     profile: BabyProfileEntity,
     settings: AppSettings,
     notificationStatus: NotificationScheduleStatus,
+    playingSound: NotificationSoundOption?,
     storageReport: StorageReport,
     backupState: BackupOperationState,
     medicationReminders: List<MedicationReminderEntity>,
@@ -157,7 +159,7 @@ fun SettingsScreen(
     onSetAppPin: (String) -> Unit,
     onRefreshNotifications: () -> Unit,
     onSendTestNotification: (NotificationCategory) -> Result<Unit>,
-    onPreviewSound: (NotificationSoundOption) -> Boolean,
+    onPreviewSound: (NotificationSoundOption) -> com.example.notifications.SoundPreviewResult,
     onStopSoundPreview: () -> Unit,
     onSaveMedicationReminder: (MedicationReminderEntity) -> Unit,
     onDeleteMedicationReminder: (MedicationReminderEntity) -> Unit,
@@ -309,6 +311,7 @@ fun SettingsScreen(
                     babyName = profile.name,
                     settings = settings,
                     status = notificationStatus,
+                    playingSound = playingSound,
                     medicationReminders = medicationReminders,
                     onUpdateSettings = onUpdateSettings,
                     onRefreshNotifications = onRefreshNotifications,
@@ -669,10 +672,22 @@ private fun SettingsBabyDataSection(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            val todayMillis = rememberCurrentLocalDateMillis()
+            val previewBirthMillis = DateUtils.parseDateInput(birthText) ?: profile.birthDateMillis
+            val liveAgeText = remember(previewBirthMillis, todayMillis) {
+                DateUtils.calculateBabyAgeText(previewBirthMillis, todayMillis)
+            }
             OutlinedTextField(
                 value = birthText,
                 onValueChange = { birthText = it; saved = false },
                 label = { Text("Data de nascimento (dd/MM/aaaa)") },
+                supportingText = {
+                    Text(
+                        text = "Idade atual: $liveAgeText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NightRoyal
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

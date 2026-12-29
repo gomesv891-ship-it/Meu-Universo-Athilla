@@ -29,10 +29,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -40,7 +41,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,6 +68,65 @@ enum class PearlCardTone {
  * into a soft atmospheric blue horizon (#2656AC) cushioned by billowing volumetric blue-white clouds
  * along the bottom and lower edges, scattered delicate stars, and a warm golden central dock glow.
  */
+private val SkyGradientBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color(0xFF00103D),
+        0.18f to Color(0xFF061E55),
+        0.32f to Color(0xFF123B86),
+        0.55f to Color(0xFF1A4797),
+        0.78f to Color(0xFF1C4B9D),
+        0.89f to Color(0xFF2858B0),
+        1.00f to Color(0xFF1E4B9E)
+    )
+)
+
+private val WarmPearlFillBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color(0xFFF9FAFE),
+        0.16f to Color(0xFFE6EBFA),
+        0.46f to Color(0xFFE9E7F1),
+        0.78f to Color(0xFFF7EAE2),
+        0.94f to Color(0xFFFEF0E3),
+        1.00f to Color(0xFFFDF6EE)
+    )
+)
+
+private val CoolTrayFillBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color(0xFFF8FAFE),
+        0.14f to Color(0xFFDCE4FA),
+        0.55f to Color(0xFFDCE1F5),
+        0.88f to Color(0xFFCCD3EB),
+        1.00f to Color(0xFFF2F5FC)
+    )
+)
+
+private val WarmPearlBorderBrush = Brush.verticalGradient(
+    listOf(Color.White, Color(0xFFDDE5FA), Color(0xFFFFF8F0))
+)
+
+private val CoolTrayBorderBrush = Brush.verticalGradient(
+    listOf(Color.White, Color(0xFFD2DDF8), Color(0xFFF6F8FE))
+)
+
+private data class CachedCloudPuff(val center: Offset, val radius: Float, val brush: Brush)
+private data class CachedGoldenStar(val center: Offset, val haloRadius: Float, val haloBrush: Brush, val path: Path)
+private data class CachedTinyStar(val center: Offset, val radiusPx: Float)
+
+private fun buildGoldenStarPath(center: Offset, outerRadius: Float): Path {
+    val inner = outerRadius * 0.46f
+    return Path().apply {
+        for (i in 0 until 10) {
+            val r = if (i % 2 == 0) outerRadius else inner
+            val angle = -PI / 2.0 + i * PI / 5.0
+            val x = center.x + (cos(angle) * r).toFloat()
+            val y = center.y + (sin(angle) * r).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+}
+
 @Composable
 fun StarryNightBackground(
     modifier: Modifier = Modifier,
@@ -78,135 +137,116 @@ fun StarryNightBackground(
             .fillMaxSize()
             .background(Color(0xFF00103D))
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
 
-            // 1. Exact sampled vertical royal-navy sky gradient
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xFF00103D),
-                        0.18f to Color(0xFF061E55),
-                        0.32f to Color(0xFF123B86),
-                        0.55f to Color(0xFF1A4797),
-                        0.78f to Color(0xFF1C4B9D),
-                        0.89f to Color(0xFF2858B0),
-                        1.00f to Color(0xFF1E4B9E)
+                    val centerGlowBrush = Brush.radialGradient(
+                        colors = listOf(Color(0x383A72D4), Color.Transparent),
+                        center = Offset(w * 0.50f, h * 0.58f),
+                        radius = (w * 0.72f).coerceAtLeast(1f)
                     )
-                )
-            )
 
-            // 2. Soft luminous center-field atmospheric glow behind cards
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x383A72D4), Color.Transparent),
-                    center = Offset(w * 0.50f, h * 0.58f),
-                    radius = w * 0.72f
-                )
-            )
+                    val tinyStars = listOf(
+                        Triple(0.03f, 0.28f, 1.3f),
+                        Triple(0.96f, 0.25f, 1.5f),
+                        Triple(0.04f, 0.42f, 1.2f),
+                        Triple(0.95f, 0.46f, 1.4f),
+                        Triple(0.03f, 0.62f, 1.6f),
+                        Triple(0.97f, 0.64f, 1.3f),
+                        Triple(0.05f, 0.78f, 1.5f),
+                        Triple(0.95f, 0.79f, 1.4f),
+                        Triple(0.18f, 0.86f, 1.5f),
+                        Triple(0.83f, 0.86f, 1.5f)
+                    ).map { (fx, fy, rad) ->
+                        CachedTinyStar(Offset(w * fx, h * fy), rad.dp.toPx())
+                    }
 
-            // 3. Scattered delicate starry dots along outer sky margins
-            val tinyStars = listOf(
-                Triple(0.03f, 0.28f, 1.3f),
-                Triple(0.96f, 0.25f, 1.5f),
-                Triple(0.04f, 0.42f, 1.2f),
-                Triple(0.95f, 0.46f, 1.4f),
-                Triple(0.03f, 0.62f, 1.6f),
-                Triple(0.97f, 0.64f, 1.3f),
-                Triple(0.05f, 0.78f, 1.5f),
-                Triple(0.95f, 0.79f, 1.4f),
-                Triple(0.18f, 0.86f, 1.5f),
-                Triple(0.83f, 0.86f, 1.5f)
-            )
-            tinyStars.forEach { (fx, fy, rad) ->
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.75f),
-                    radius = rad.dp.toPx(),
-                    center = Offset(w * fx, h * fy)
-                )
-            }
+                    val goldenStars = listOf(
+                        Triple(0.03f, 0.36f, 4.2f),
+                        Triple(0.965f, 0.34f, 4.8f),
+                        Triple(0.965f, 0.56f, 4.5f),
+                        Triple(0.035f, 0.72f, 5.0f),
+                        Triple(0.96f, 0.82f, 4.2f)
+                    ).map { (fx, fy, radDp) ->
+                        val c = Offset(w * fx, h * fy)
+                        val r = radDp.dp.toPx()
+                        val haloR = (r * 2.2f).coerceAtLeast(1f)
+                        CachedGoldenStar(
+                            center = c,
+                            haloRadius = haloR,
+                            haloBrush = Brush.radialGradient(
+                                listOf(GoldBright.copy(alpha = 0.55f), Color.Transparent),
+                                center = c,
+                                radius = haloR
+                            ),
+                            path = buildGoldenStarPath(c, r)
+                        )
+                    }
 
-            // 4. Delicate glowing golden accent stars along the flanks
-            drawTinyGoldenStar(Offset(w * 0.03f, h * 0.36f), 4.2.dp.toPx())
-            drawTinyGoldenStar(Offset(w * 0.965f, h * 0.34f), 4.8.dp.toPx())
-            drawTinyGoldenStar(Offset(w * 0.965f, h * 0.56f), 4.5.dp.toPx())
-            drawTinyGoldenStar(Offset(w * 0.035f, h * 0.72f), 5.0.dp.toPx())
-            drawTinyGoldenStar(Offset(w * 0.96f, h * 0.82f), 4.2.dp.toPx())
+                    val clouds = listOf(
+                        Triple(Offset(w * 0.02f, h * 0.945f), w * 0.24f, 0.92f),
+                        Triple(Offset(w * 0.14f, h * 0.975f), w * 0.22f, 0.95f),
+                        Triple(Offset(w * 0.07f, h * 1.005f), w * 0.25f, 0.98f),
+                        Triple(Offset(w * 0.98f, h * 0.945f), w * 0.24f, 0.92f),
+                        Triple(Offset(w * 0.85f, h * 0.975f), w * 0.23f, 0.95f),
+                        Triple(Offset(w * 0.93f, h * 1.005f), w * 0.26f, 0.98f),
+                        Triple(Offset(w * 0.32f, h * 1.015f), w * 0.22f, 0.78f),
+                        Triple(Offset(w * 0.68f, h * 1.015f), w * 0.22f, 0.78f),
+                        Triple(Offset(w * 0.50f, h * 1.035f), w * 0.26f, 0.70f)
+                    ).map { (center, rawRadius, alpha) ->
+                        val radius = rawRadius.coerceAtLeast(1f)
+                        CachedCloudPuff(
+                            center = center,
+                            radius = radius,
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xFFF2F4FF).copy(alpha = alpha),
+                                    0.42f to Color(0xFFD5DEF8).copy(alpha = alpha * 0.88f),
+                                    0.74f to Color(0xFF7D9AD9).copy(alpha = alpha * 0.55f),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(center.x, center.y - radius * 0.14f),
+                                radius = radius
+                            )
+                        )
+                    }
 
-            // 5. Soft billowing volumetric clouds cushioning the bottom & lower corners (exact reference palette)
-            val bottomClouds = listOf(
-                // Left lower corner billowing puffs
-                Triple(Offset(w * 0.02f, h * 0.945f), w * 0.24f, 0.92f),
-                Triple(Offset(w * 0.14f, h * 0.975f), w * 0.22f, 0.95f),
-                Triple(Offset(w * 0.07f, h * 1.005f), w * 0.25f, 0.98f),
-                // Right lower corner billowing puffs
-                Triple(Offset(w * 0.98f, h * 0.945f), w * 0.24f, 0.92f),
-                Triple(Offset(w * 0.85f, h * 0.975f), w * 0.23f, 0.95f),
-                Triple(Offset(w * 0.93f, h * 1.005f), w * 0.26f, 0.98f),
-                // Soft center-bottom mist bridge beneath bottom dock
-                Triple(Offset(w * 0.32f, h * 1.015f), w * 0.22f, 0.78f),
-                Triple(Offset(w * 0.68f, h * 1.015f), w * 0.22f, 0.78f),
-                Triple(Offset(w * 0.50f, h * 1.035f), w * 0.26f, 0.70f)
-            )
-            bottomClouds.forEach { (center, radius, alpha) ->
-                // Soft blue-lavender volumetric cloud body
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0xFFF2F4FF).copy(alpha = alpha),
-                            0.42f to Color(0xFFD5DEF8).copy(alpha = alpha * 0.88f),
-                            0.74f to Color(0xFF7D9AD9).copy(alpha = alpha * 0.55f),
-                            1.0f to Color.Transparent
+                    val sunburstBrush = Brush.radialGradient(
+                        colors = listOf(
+                            GoldBright.copy(alpha = 0.42f),
+                            GoldRich.copy(alpha = 0.16f),
+                            Color.Transparent
                         ),
-                        center = Offset(center.x, center.y - radius * 0.14f),
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
+                        center = Offset(w * 0.50f, h * 0.885f),
+                        radius = (w * 0.28f).coerceAtLeast(1f)
+                    )
 
-            // 6. Warm golden sunburst ambient glow radiating from behind the central '+' button
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        GoldBright.copy(alpha = 0.42f),
-                        GoldRich.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.50f, h * 0.885f),
-                    radius = w * 0.28f
-                )
-            )
-        }
+                    val starDotColor = Color.White.copy(alpha = 0.75f)
+
+                    onDrawBehind {
+                        drawRect(brush = SkyGradientBrush)
+                        drawCircle(brush = centerGlowBrush)
+                        tinyStars.forEach { star ->
+                            drawCircle(color = starDotColor, radius = star.radiusPx, center = star.center)
+                        }
+                        goldenStars.forEach { star ->
+                            drawCircle(brush = star.haloBrush, radius = star.haloRadius, center = star.center)
+                            drawPath(star.path, color = GoldLight)
+                        }
+                        clouds.forEach { puff ->
+                            drawCircle(brush = puff.brush, radius = puff.radius, center = puff.center)
+                        }
+                        drawCircle(brush = sunburstBrush)
+                    }
+                }
+        )
 
         content()
     }
-}
-
-private fun DrawScope.drawTinyGoldenStar(center: Offset, outerRadius: Float) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(GoldBright.copy(alpha = 0.55f), Color.Transparent),
-            center = center,
-            radius = outerRadius * 2.2f
-        ),
-        radius = outerRadius * 2.2f,
-        center = center
-    )
-    val inner = outerRadius * 0.46f
-    val path = Path().apply {
-        for (i in 0 until 10) {
-            val r = if (i % 2 == 0) outerRadius else inner
-            val angle = -PI / 2.0 + i * PI / 5.0
-            val x = center.x + (cos(angle) * r).toFloat()
-            val y = center.y + (sin(angle) * r).toFloat()
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
-        }
-        close()
-    }
-    drawPath(path, color = GoldLight)
 }
 
 /**
@@ -225,37 +265,9 @@ fun AthillaPearlCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    val fillBrush = when (tone) {
-        PearlCardTone.WARM_PEARL -> Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.00f to Color(0xFFF9FAFE),
-                0.16f to Color(0xFFE6EBFA),
-                0.46f to Color(0xFFE9E7F1),
-                0.78f to Color(0xFFF7EAE2),
-                0.94f to Color(0xFFFEF0E3),
-                1.00f to Color(0xFFFDF6EE)
-            )
-        )
-        PearlCardTone.COOL_TRAY -> Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.00f to Color(0xFFF8FAFE),
-                0.14f to Color(0xFFDCE4FA),
-                0.55f to Color(0xFFDCE1F5),
-                0.88f to Color(0xFFCCD3EB),
-                1.00f to Color(0xFFF2F5FC)
-            )
-        )
-    }
-
-    val borderBrush = when (tone) {
-        PearlCardTone.WARM_PEARL -> Brush.verticalGradient(
-            listOf(Color.White, Color(0xFFDDE5FA), Color(0xFFFFF8F0))
-        )
-        PearlCardTone.COOL_TRAY -> Brush.verticalGradient(
-            listOf(Color.White, Color(0xFFD2DDF8), Color(0xFFF6F8FE))
-        )
-    }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val fillBrush = if (tone == PearlCardTone.WARM_PEARL) WarmPearlFillBrush else CoolTrayFillBrush
+    val borderBrush = if (tone == PearlCardTone.WARM_PEARL) WarmPearlBorderBrush else CoolTrayBorderBrush
 
     val cardModifier = modifier
         .shadow(
@@ -266,28 +278,38 @@ fun AthillaPearlCard(
         )
         .clip(shape)
         .background(fillBrush)
-        .drawBehind {
+        .drawWithCache {
             val cr = cornerRadius.toPx()
-            // Top pillowed specular sheen
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.82f), Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.30f
-                ),
-                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                size = Size(size.width - 2.dp.toPx(), size.height * 0.30f),
-                cornerRadius = CornerRadius(cr, cr)
+            val inset = 1.dp.toPx()
+            val sheenHeight = (size.height * 0.30f).coerceAtLeast(1f)
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = 0.82f), Color.Transparent),
+                startY = 0f,
+                endY = sheenHeight
             )
-            if (tone == PearlCardTone.WARM_PEARL) {
-                // Warm golden lower-rim bounce light
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x48FFE1B8), Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 1.08f),
-                        radius = size.width * 0.60f
-                    )
+            val bounceBrush = if (tone == PearlCardTone.WARM_PEARL) {
+                Brush.radialGradient(
+                    listOf(Color(0x48FFE1B8), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 1.08f),
+                    radius = (size.width * 0.60f).coerceAtLeast(1f)
                 )
+            } else {
+                null
+            }
+            val sheenTopLeft = Offset(inset, inset)
+            val sheenSize = Size((size.width - inset * 2f).coerceAtLeast(0f), sheenHeight)
+            val sheenCorner = CornerRadius(cr, cr)
+
+            onDrawBehind {
+                drawRoundRect(
+                    brush = sheenBrush,
+                    topLeft = sheenTopLeft,
+                    size = sheenSize,
+                    cornerRadius = sheenCorner
+                )
+                if (bounceBrush != null) {
+                    drawCircle(brush = bounceBrush)
+                }
             }
         }
         .border(

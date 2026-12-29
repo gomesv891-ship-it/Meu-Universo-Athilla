@@ -17,10 +17,13 @@ import com.example.data.local.DiaryEntryEntity
 import com.example.data.local.DiaryMonthCoverEntity
 import com.example.data.local.GrowthRecordEntity
 import com.example.data.local.HealthRecordEntity
+import com.example.data.local.HomeInventoryEntity
 import com.example.data.local.MedicationReminderEntity
 import com.example.data.local.MilestoneEntity
+import com.example.data.local.PurchaseHistoryEntity
 import com.example.data.local.RoutineRecordEntity
 import com.example.data.local.SavingsTransactionEntity
+import com.example.data.local.ShoppingItemEntity
 import com.example.data.local.VaccineEntity
 import com.example.data.local.defaultBirthDateMillis
 import com.example.notifications.AthillaNotificationManager
@@ -83,6 +86,7 @@ data class BackupPreview(
     val vaccineCount: Int,
     val savingsCount: Int,
     val medicationReminderCount: Int,
+    val shoppingCount: Int = 0,
     val mediaFileCount: Int,
     val encrypted: Boolean = false,
     val integrityVerified: Boolean = true,
@@ -90,7 +94,8 @@ data class BackupPreview(
 ) {
     val totalRecordsCount: Int
         get() = diaryCount + albumCount + monthCoverCount + routineCount + growthCount +
-            healthCount + milestoneCount + agendaCount + vaccineCount + savingsCount + medicationReminderCount
+            healthCount + milestoneCount + agendaCount + vaccineCount + savingsCount +
+            medicationReminderCount + shoppingCount
 }
 
 data class GeneratedBackupResult(
@@ -374,6 +379,9 @@ object LocalBackupManager {
         val vaccines = db.vaccineDao().getAllOnce()
         val savings = db.savingsDao().getAllOnce()
         val medReminders = db.medicationReminderDao().getAllOnce()
+        val shoppingItems = db.shoppingItemDao().getAllOnce()
+        val homeInventory = db.homeInventoryDao().getAllOnce()
+        val purchaseHistory = db.purchaseHistoryDao().getAllOnce()
 
         val rootJson = JSONObject().apply {
             put("schemaVersion", BACKUP_SCHEMA_VERSION)
@@ -408,6 +416,13 @@ object LocalBackupManager {
                         put("volumeMl", r.volumeMl)
                         put("subtype", r.subtype)
                         put("notes", r.notes)
+                        put("mealCategory", r.mealCategory)
+                        put("foodName", r.foodName)
+                        put("quantity", r.quantity)
+                        put("quantityUnit", r.quantityUnit)
+                        put("breastfeedingMode", r.breastfeedingMode)
+                        put("offeredVolumeMl", r.offeredVolumeMl)
+                        put("reactions", r.reactions)
                     })
                 }
             })
@@ -550,6 +565,55 @@ object LocalBackupManager {
                     })
                 }
             })
+
+            put("shoppingItems", JSONArray().apply {
+                shoppingItems.forEach { item ->
+                    put(JSONObject().apply {
+                        put("id", item.id)
+                        put("name", item.name)
+                        put("category", item.category)
+                        put("quantity", item.quantity)
+                        put("unit", item.unit)
+                        put("estimatedPriceCents", item.estimatedPriceCents)
+                        put("notes", item.notes)
+                        put("photoUri", encodeMediaUri(item.photoUri) ?: JSONObject.NULL)
+                        put("isPurchased", item.isPurchased)
+                        put("createdAtMillis", item.createdAtMillis)
+                    })
+                }
+            })
+
+            put("homeInventoryItems", JSONArray().apply {
+                homeInventory.forEach { inv ->
+                    put(JSONObject().apply {
+                        put("id", inv.id)
+                        put("name", inv.name)
+                        put("category", inv.category)
+                        put("quantity", inv.quantity)
+                        put("minQuantity", inv.minQuantity)
+                        put("unit", inv.unit)
+                        put("expirationDateMillis", inv.expirationDateMillis ?: JSONObject.NULL)
+                        put("notes", inv.notes)
+                        put("photoUri", encodeMediaUri(inv.photoUri) ?: JSONObject.NULL)
+                        put("updatedAtMillis", inv.updatedAtMillis)
+                    })
+                }
+            })
+
+            put("purchaseHistory", JSONArray().apply {
+                purchaseHistory.forEach { hist ->
+                    put(JSONObject().apply {
+                        put("id", hist.id)
+                        put("productName", hist.productName)
+                        put("category", hist.category)
+                        put("quantity", hist.quantity)
+                        put("unit", hist.unit)
+                        put("amountPaidCents", hist.amountPaidCents)
+                        put("purchaseDateMillis", hist.purchaseDateMillis)
+                        put("notes", hist.notes)
+                    })
+                }
+            })
         }
 
         val isEncrypted = !password.isNullOrBlank()
@@ -610,6 +674,7 @@ object LocalBackupManager {
                     put("vaccines", vaccines.size)
                     put("savings", savings.size)
                     put("medicationReminders", medReminders.size)
+                    put("shopping", shoppingItems.size + homeInventory.size + purchaseHistory.size)
                     put("mediaFiles", referencedFiles.size)
                 })
             }
@@ -632,6 +697,7 @@ object LocalBackupManager {
             vaccineCount = vaccines.size,
             savingsCount = savings.size,
             medicationReminderCount = medReminders.size,
+            shoppingCount = shoppingItems.size + homeInventory.size + purchaseHistory.size,
             mediaFileCount = referencedFiles.size,
             encrypted = isEncrypted,
             integrityVerified = true
@@ -727,6 +793,7 @@ object LocalBackupManager {
                     vaccineCount = counts?.optInt("vaccines", 0) ?: 0,
                     savingsCount = counts?.optInt("savings", 0) ?: 0,
                     medicationReminderCount = counts?.optInt("medicationReminders", 0) ?: 0,
+                    shoppingCount = counts?.optInt("shopping", 0) ?: 0,
                     mediaFileCount = counts?.optInt("mediaFiles", mediaCount) ?: mediaCount,
                     encrypted = manifest.optBoolean("encrypted", false),
                     integrityVerified = true,
@@ -949,14 +1016,29 @@ object LocalBackupManager {
                 }
 
                 val routines = parseArray(rootJson, "routineRecords") { o ->
+                    val subtype = o.optString("subtype", "")
+                    val vol = o.optInt("volumeMl", 0)
+                    val type = o.optString("type", "FEEDING")
+                    val rawCat = o.optString("mealCategory", "")
                     RoutineRecordEntity(
                         id = o.optLong("id", 0L),
-                        type = o.optString("type", "FEEDING"),
+                        type = type,
                         timestampMillis = o.optLong("timestampMillis", 0L),
                         durationMinutes = o.optInt("durationMinutes", 0),
-                        volumeMl = o.optInt("volumeMl", 0),
-                        subtype = o.optString("subtype", ""),
-                        notes = o.optString("notes", "")
+                        volumeMl = vol,
+                        subtype = subtype,
+                        notes = o.optString("notes", ""),
+                        mealCategory = if (type == com.example.data.local.RoutineType.FEEDING) {
+                            com.example.data.local.MealCategory.resolveFromLegacy(rawCat, subtype)
+                        } else {
+                            rawCat
+                        },
+                        foodName = o.optString("foodName", ""),
+                        quantity = o.optDouble("quantity", if (vol > 0) vol.toDouble() else 0.0),
+                        quantityUnit = o.optString("quantityUnit", com.example.data.local.MealUnit.ML),
+                        breastfeedingMode = o.optString("breastfeedingMode", ""),
+                        offeredVolumeMl = o.optInt("offeredVolumeMl", 0),
+                        reactions = o.optString("reactions", "")
                     )
                 }
 
@@ -1079,6 +1161,49 @@ object LocalBackupManager {
                     )
                 }
 
+                val shoppingItems = parseArray(rootJson, "shoppingItems") { o ->
+                    ShoppingItemEntity(
+                        id = o.optLong("id", 0L),
+                        name = o.optString("name", ""),
+                        category = o.optString("category", "OUTROS"),
+                        quantity = o.optDouble("quantity", 1.0),
+                        unit = o.optString("unit", "unidade"),
+                        estimatedPriceCents = o.optLong("estimatedPriceCents", 0L),
+                        notes = o.optString("notes", ""),
+                        photoUri = decodeMediaUri(o.optNullableString("photoUri")),
+                        isPurchased = o.optBoolean("isPurchased", false),
+                        createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis())
+                    )
+                }
+
+                val homeInventory = parseArray(rootJson, "homeInventoryItems") { o ->
+                    HomeInventoryEntity(
+                        id = o.optLong("id", 0L),
+                        name = o.optString("name", ""),
+                        category = o.optString("category", "OUTROS"),
+                        quantity = o.optDouble("quantity", 1.0),
+                        minQuantity = o.optDouble("minQuantity", 1.0),
+                        unit = o.optString("unit", "unidade"),
+                        expirationDateMillis = o.optNullableLong("expirationDateMillis"),
+                        notes = o.optString("notes", ""),
+                        photoUri = decodeMediaUri(o.optNullableString("photoUri")),
+                        updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis())
+                    )
+                }
+
+                val purchaseHistory = parseArray(rootJson, "purchaseHistory") { o ->
+                    PurchaseHistoryEntity(
+                        id = o.optLong("id", 0L),
+                        productName = o.optString("productName", ""),
+                        category = o.optString("category", "OUTROS"),
+                        quantity = o.optDouble("quantity", 1.0),
+                        unit = o.optString("unit", "unidade"),
+                        amountPaidCents = o.optLong("amountPaidCents", 0L),
+                        purchaseDateMillis = o.optLong("purchaseDateMillis", System.currentTimeMillis()),
+                        notes = o.optString("notes", "")
+                    )
+                }
+
                 // 4. Atomic database replacement
                 db.withTransaction {
                     db.babyProfileDao().clearAll()
@@ -1093,6 +1218,9 @@ object LocalBackupManager {
                     db.vaccineDao().clearAll()
                     db.savingsDao().clearAll()
                     db.medicationReminderDao().clearAll()
+                    db.shoppingItemDao().clearAll()
+                    db.homeInventoryDao().clearAll()
+                    db.purchaseHistoryDao().clearAll()
 
                     db.babyProfileDao().upsertProfile(restoredProfile)
                     if (routines.isNotEmpty()) db.routineDao().insertAll(routines)
@@ -1106,6 +1234,9 @@ object LocalBackupManager {
                     if (vaccines.isNotEmpty()) db.vaccineDao().insertAll(vaccines)
                     if (savings.isNotEmpty()) db.savingsDao().insertAll(savings)
                     if (medReminders.isNotEmpty()) db.medicationReminderDao().insertAll(medReminders)
+                    if (shoppingItems.isNotEmpty()) db.shoppingItemDao().insertAll(shoppingItems)
+                    if (homeInventory.isNotEmpty()) db.homeInventoryDao().insertAll(homeInventory)
+                    if (purchaseHistory.isNotEmpty()) db.purchaseHistoryDao().insertAll(purchaseHistory)
                 }
 
                 rootJson.optJSONObject("settings")?.let { settingsJson ->
@@ -1126,6 +1257,7 @@ object LocalBackupManager {
                     vaccineCount = vaccines.size,
                     savingsCount = savings.size,
                     medicationReminderCount = medReminders.size,
+                    shoppingCount = shoppingItems.size + homeInventory.size + purchaseHistory.size,
                     mediaFileCount = extractedMediaCount,
                     encrypted = isEncrypted,
                     integrityVerified = true,

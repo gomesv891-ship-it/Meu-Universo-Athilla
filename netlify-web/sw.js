@@ -1,4 +1,4 @@
-const CACHE_NAME = 'athilla-universe-v1';
+const CACHE_NAME = 'athilla-universe-v6';
 const CORE_ASSETS = [
   '/',
   '/index.html',

@@ -14,13 +14,16 @@ import com.example.data.local.DiaryEntryEntity
 import com.example.data.local.DiaryMonthCoverEntity
 import com.example.data.local.GrowthRecordEntity
 import com.example.data.local.HealthRecordEntity
+import com.example.data.local.HomeInventoryEntity
 import com.example.data.local.MedicationReminderEntity
 import com.example.data.local.MilestoneEntity
 import com.example.data.local.NotificationCategory
 import com.example.data.local.NotificationSoundOption
+import com.example.data.local.PurchaseHistoryEntity
 import com.example.data.local.RoutineRecordEntity
 import com.example.data.local.RoutineType
 import com.example.data.local.SavingsTransactionEntity
+import com.example.data.local.ShoppingItemEntity
 import com.example.data.local.VaccineEntity
 import com.example.data.repository.AthillaRepository
 import com.example.notifications.AthillaNotificationManager
@@ -30,11 +33,15 @@ import com.example.util.DateUtils
 import com.example.util.DiaryMediaStore
 import com.example.util.LocalBackupManager
 import com.example.util.StorageReport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -64,156 +71,236 @@ sealed interface BackupOperationState {
 class AthillaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val database = AthillaDatabase.getInstance(appContext)
-    private val repository = AthillaRepository(database)
-    private val settingsStore = AppSettingsStore(appContext)
+    private val database: AthillaDatabase by lazy { AthillaDatabase.getInstance(appContext) }
+    private val repository: AthillaRepository by lazy { AthillaRepository(database) }
+    private val settingsStore = AppSettingsStore(appContext, preloadAsync = true)
 
     val appSettings: StateFlow<AppSettings> = settingsStore.settings
 
-    val babyProfile: StateFlow<BabyProfileEntity> = repository.babyProfile.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = BabyProfileEntity()
-    )
-
-    val routineRecords: StateFlow<List<RoutineRecordEntity>> = repository.routineRecords.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val todayRoutineSummary: StateFlow<TodayRoutineSummary> = repository.routineRecords
-        .map { list ->
-            val today = list.filter { DateUtils.isToday(it.timestampMillis) }
-            TodayRoutineSummary(
-                feedingsCount = today.count { it.type == RoutineType.FEEDING },
-                sleepMinutes = today.filter { it.type == RoutineType.SLEEP }.sumOf { it.durationMinutes },
-                diapersCount = today.count { it.type == RoutineType.DIAPER }
-            )
-        }
-        .stateIn(
+    val babyProfile: StateFlow<BabyProfileEntity> by lazy {
+        repository.babyProfile.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = TodayRoutineSummary()
+            initialValue = BabyProfileEntity()
         )
+    }
 
-    val diaryEntries: StateFlow<List<DiaryEntryEntity>> = repository.diaryEntries.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val diaryAlbums: StateFlow<List<DiaryAlbumEntity>> = repository.diaryAlbums.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val diaryMonthCovers: StateFlow<List<DiaryMonthCoverEntity>> = repository.diaryMonthCovers.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
-
-    val diarySummaryStats: StateFlow<DiarySummaryStats> = combine(
-        repository.diaryEntries,
-        repository.diaryMonthCovers
-    ) { entries, covers ->
-        val uniquePhotos = linkedSetOf<String>()
-        entries.forEach { entry ->
-            entry.photoUri?.takeIf { it.isNotBlank() }?.let { uniquePhotos.add(it) }
-            DiaryMediaStore.parseExtraUris(entry.extraPhotoUris).forEach { uniquePhotos.add(it) }
-        }
-        covers.forEach { cover ->
-            cover.mainPhotoUri?.takeIf { it.isNotBlank() }?.let { uniquePhotos.add(it) }
-            DiaryMediaStore.parseExtraUris(cover.extraPhotoUris).forEach { uniquePhotos.add(it) }
-        }
-        val latestDate = entries.maxOfOrNull { it.dateMillis }
-            ?: covers.filter { !it.mainPhotoUri.isNullOrBlank() || it.description.isNotBlank() }
-                .maxOfOrNull { it.dateMillis }
-        DiarySummaryStats(
-            totalMemories = entries.size,
-            totalPhotos = uniquePhotos.size,
-            lastMemoryDateMillis = latestDate
+    val routineRecords: StateFlow<List<RoutineRecordEntity>> by lazy {
+        repository.routineRecords.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DiarySummaryStats()
-    )
+    }
 
-    val growthRecords: StateFlow<List<GrowthRecordEntity>> = repository.growthRecords.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val todayRoutineSummary: StateFlow<TodayRoutineSummary> by lazy {
+        repository.routineRecords
+            .map { list ->
+                val today = list.filter { DateUtils.isToday(it.timestampMillis) }
+                TodayRoutineSummary(
+                    feedingsCount = today.count { it.type == RoutineType.FEEDING },
+                    sleepMinutes = today.filter { it.type == RoutineType.SLEEP }.sumOf { it.durationMinutes },
+                    diapersCount = today.count { it.type == RoutineType.DIAPER }
+                )
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = TodayRoutineSummary()
+            )
+    }
 
-    val healthRecords: StateFlow<List<HealthRecordEntity>> = repository.healthRecords.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val diaryEntries: StateFlow<List<DiaryEntryEntity>> by lazy {
+        repository.diaryEntries.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
 
-    val milestones: StateFlow<List<MilestoneEntity>> = repository.milestones.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val diaryAlbums: StateFlow<List<DiaryAlbumEntity>> by lazy {
+        repository.diaryAlbums.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
 
-    val agendaEvents: StateFlow<List<AgendaEventEntity>> = repository.agendaEvents.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val diaryMonthCovers: StateFlow<List<DiaryMonthCoverEntity>> by lazy {
+        repository.diaryMonthCovers.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
 
-    val vaccines: StateFlow<List<VaccineEntity>> = repository.vaccines.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val diarySummaryStats: StateFlow<DiarySummaryStats> by lazy {
+        combine(
+            repository.diaryEntries,
+            repository.diaryMonthCovers
+        ) { entries, covers ->
+            val uniquePhotos = linkedSetOf<String>()
+            entries.forEach { entry ->
+                entry.photoUri?.takeIf { it.isNotBlank() }?.let { uniquePhotos.add(it) }
+                DiaryMediaStore.parseExtraUris(entry.extraPhotoUris).forEach { uniquePhotos.add(it) }
+            }
+            covers.forEach { cover ->
+                cover.mainPhotoUri?.takeIf { it.isNotBlank() }?.let { uniquePhotos.add(it) }
+                DiaryMediaStore.parseExtraUris(cover.extraPhotoUris).forEach { uniquePhotos.add(it) }
+            }
+            val latestDate = entries.maxOfOrNull { it.dateMillis }
+                ?: covers.filter { !it.mainPhotoUri.isNullOrBlank() || it.description.isNotBlank() }
+                    .maxOfOrNull { it.dateMillis }
+            DiarySummaryStats(
+                totalMemories = entries.size,
+                totalPhotos = uniquePhotos.size,
+                lastMemoryDateMillis = latestDate
+            )
+        }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = DiarySummaryStats()
+            )
+    }
 
-    val savingsTransactions: StateFlow<List<SavingsTransactionEntity>> = repository.savingsTransactions.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val growthRecords: StateFlow<List<GrowthRecordEntity>> by lazy {
+        repository.growthRecords.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
 
-    val medicationReminders: StateFlow<List<MedicationReminderEntity>> = repository.medicationReminders.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    val healthRecords: StateFlow<List<HealthRecordEntity>> by lazy {
+        repository.healthRecords.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
 
-    private val _quickRegisterExpanded = MutableStateFlow(settingsStore.current().showQuickRegisterOnStart)
+    val milestones: StateFlow<List<MilestoneEntity>> by lazy {
+        repository.milestones.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val agendaEvents: StateFlow<List<AgendaEventEntity>> by lazy {
+        repository.agendaEvents.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val vaccines: StateFlow<List<VaccineEntity>> by lazy {
+        repository.vaccines.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val hasPendingReminders: StateFlow<Boolean> by lazy {
+        combine(
+            appSettings.map { it.notificationsEnabled }.distinctUntilChanged(),
+            repository.vaccines.map { list -> list.any { !it.applied } }.distinctUntilChanged(),
+            repository.agendaEvents.map { list -> list.any { !it.completed } }.distinctUntilChanged()
+        ) { enabled, hasVaccines, hasAgenda ->
+            enabled && (hasVaccines || hasAgenda)
+        }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = false
+            )
+    }
+
+    val savingsTransactions: StateFlow<List<SavingsTransactionEntity>> by lazy {
+        repository.savingsTransactions.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val medicationReminders: StateFlow<List<MedicationReminderEntity>> by lazy {
+        repository.medicationReminders.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val shoppingItems: StateFlow<List<ShoppingItemEntity>> by lazy {
+        repository.shoppingItems.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val homeInventory: StateFlow<List<HomeInventoryEntity>> by lazy {
+        repository.homeInventory.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val purchaseHistory: StateFlow<List<PurchaseHistoryEntity>> by lazy {
+        repository.purchaseHistory.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    @Volatile
+    private var quickRegisterUserToggled = false
+    private val _quickRegisterExpanded = MutableStateFlow(true)
     val quickRegisterExpanded: StateFlow<Boolean> = _quickRegisterExpanded.asStateFlow()
 
     private val _storageReport = MutableStateFlow(StorageReport())
     val storageReport: StateFlow<StorageReport> = _storageReport.asStateFlow()
 
-    private val _notificationStatus = MutableStateFlow(
-        NotificationScheduleStatus(
-            permissionGranted = AthillaNotificationManager.hasRuntimePermission(appContext),
-            notificationsEnabledInSystem = AthillaNotificationManager.areSystemNotificationsEnabled(appContext)
-        )
-    )
+    private val _notificationStatus = MutableStateFlow(NotificationScheduleStatus())
     val notificationStatus: StateFlow<NotificationScheduleStatus> = _notificationStatus.asStateFlow()
 
     private val _backupState = MutableStateFlow<BackupOperationState>(BackupOperationState.Idle)
     val backupState: StateFlow<BackupOperationState> = _backupState.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loadedSettings = settingsStore.loadFromDisk()
+            if (!quickRegisterUserToggled) {
+                _quickRegisterExpanded.value = loadedSettings.showQuickRegisterOnStart
+            }
             repository.ensureDefaultsInitialized()
+            // Defer alarm/channel IPC and disk storage inspection slightly so the initial
+            // MainActivity surface sync completes well within Android's 1000ms budget.
+            delay(450L)
             rescheduleNotificationsInternal()
             refreshStorageReportInternal()
         }
     }
 
     fun setQuickRegisterExpanded(expanded: Boolean) {
+        quickRegisterUserToggled = true
         _quickRegisterExpanded.value = expanded
     }
 
     fun toggleQuickRegister() {
+        quickRegisterUserToggled = true
         _quickRegisterExpanded.value = !_quickRegisterExpanded.value
     }
 
@@ -359,6 +446,80 @@ class AthillaViewModel(application: Application) : AndroidViewModel(application)
         rescheduleNotificationsInternal()
     }
 
+    // --- Compras (Lista de Compras, Estoque em Casa, Histórico e Reposição) ---
+    fun saveShoppingItem(item: ShoppingItemEntity) = viewModelScope.launch {
+        repository.saveShoppingItem(item)
+        refreshStorageReportInternal()
+    }
+
+    fun deleteShoppingItem(item: ShoppingItemEntity) = viewModelScope.launch {
+        repository.deleteShoppingItem(item)
+    }
+
+    fun toggleShoppingItemUnchecked(item: ShoppingItemEntity) = viewModelScope.launch {
+        repository.saveShoppingItem(item.copy(isPurchased = false))
+    }
+
+    fun completeShoppingPurchase(
+        item: ShoppingItemEntity,
+        amountPaidCents: Long,
+        addToInventory: Boolean,
+        expirationDateMillis: Long? = null,
+        removeFromShoppingList: Boolean = false
+    ) = viewModelScope.launch {
+        repository.completeShoppingPurchase(
+            item = item,
+            amountPaidCents = amountPaidCents,
+            addToInventory = addToInventory,
+            expirationDateMillis = expirationDateMillis,
+            removeFromShoppingList = removeFromShoppingList
+        )
+        rescheduleNotificationsInternal()
+    }
+
+    fun saveInventoryItem(item: HomeInventoryEntity) = viewModelScope.launch {
+        repository.saveInventoryItem(item)
+        rescheduleNotificationsInternal()
+        refreshStorageReportInternal()
+    }
+
+    fun deleteInventoryItem(item: HomeInventoryEntity) = viewModelScope.launch {
+        repository.deleteInventoryItem(item)
+        rescheduleNotificationsInternal()
+    }
+
+    fun adjustInventoryQuantity(item: HomeInventoryEntity, delta: Double) = viewModelScope.launch {
+        repository.adjustInventoryQuantity(item, delta)
+        rescheduleNotificationsInternal()
+    }
+
+    fun addInventoryItemToShoppingList(
+        item: HomeInventoryEntity,
+        quantityToBuy: Double,
+        onResult: (Boolean) -> Unit = {}
+    ) = viewModelScope.launch {
+        val added = repository.addInventoryItemToShoppingList(item, quantityToBuy)
+        onResult(added)
+    }
+
+    fun savePurchaseHistory(entry: PurchaseHistoryEntity) = viewModelScope.launch {
+        repository.savePurchaseHistory(entry)
+    }
+
+    fun deletePurchaseHistory(entry: PurchaseHistoryEntity) = viewModelScope.launch {
+        repository.deletePurchaseHistory(entry)
+    }
+
+    fun sendRestockTestNotification(): Result<Unit> {
+        val lowStockNames = homeInventory.value.filter { it.isLowStock }.map { it.name }
+        return AthillaNotificationManager.sendRestockTestNotification(
+            context = appContext,
+            settings = settingsStore.current(),
+            babyName = babyProfile.value.name,
+            lowStockNames = lowStockNames
+        )
+    }
+
     // --- App Settings, Security & Notifications ---
     fun updateSettings(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
         val updated = settingsStore.update(transform)
@@ -388,7 +549,9 @@ class AthillaViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun previewNotificationSound(option: NotificationSoundOption): Boolean {
+    val playingSound: StateFlow<NotificationSoundOption?> = AthillaNotificationManager.playingSound
+
+    fun previewNotificationSound(option: NotificationSoundOption): com.example.notifications.SoundPreviewResult {
         return AthillaNotificationManager.previewSound(appContext, option)
     }
 

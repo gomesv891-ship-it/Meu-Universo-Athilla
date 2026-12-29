@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -102,6 +103,7 @@ import com.example.ui.theme.SoftSuccessContainer
 import com.example.ui.theme.SoftWarning
 import com.example.ui.theme.SoftWarningContainer
 import com.example.util.DateUtils
+import com.example.util.rememberCurrentLocalDateMillis
 import kotlin.math.roundToLong
 
 @Composable
@@ -851,8 +853,12 @@ fun ProfileScreen(
     profile: BabyProfileEntity,
     onSaveProfile: (BabyProfileEntity) -> Unit,
     onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null,
     bottomPadding: PaddingValues
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(profile.name) }
@@ -903,7 +909,7 @@ fun ProfileScreen(
         SubScreenTopBar(
             title = "Perfil do Bebê",
             subtitle = "Dados do ${profile.name} e configurações",
-            onBack = null
+            onBack = onBack
         )
 
         Column(
@@ -972,9 +978,13 @@ fun ProfileScreen(
                     }
 
                     Spacer(Modifier.height(8.dp))
+                    val todayMillis = rememberCurrentLocalDateMillis()
+                    val dynamicAge = remember(profile.birthDateMillis, todayMillis) {
+                        DateUtils.calculateBabyAgeText(profile.birthDateMillis, todayMillis)
+                    }
                     Text(profile.name, style = MaterialTheme.typography.headlineMedium, color = InkNavyDark)
                     Text(
-                        text = "${DateUtils.calculateBabyAgeText(profile.birthDateMillis)} • Nascido em ${DateUtils.formatBirthDateShort(profile.birthDateMillis)}",
+                        text = "$dynamicAge • Nascido em ${DateUtils.formatBirthDateShort(profile.birthDateMillis)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkNavyMuted
                     )
