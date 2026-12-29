@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#00103D" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Athilla — Meu Pequeno Universo</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/jpeg" href="/assets/img_athilla_icon_1798504016496.jpg" />
+  <link rel="apple-touch-icon" href="/assets/img_athilla_icon_1798504016496.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Nunito:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="starry-backdrop" aria-hidden="true">
+    <div class="star-dots"></div>
+    <div class="cloud-puff cloud-left-1"></div>
+    <div class="cloud-puff cloud-left-2"></div>
+    <div class="cloud-puff cloud-right-1"></div>
+    <div class="cloud-puff cloud-right-2"></div>
+    <div class="cloud-puff cloud-center"></div>
+    <div class="dock-gold-glow"></div>
+  </div>
+
+  <div id="app-shell" class="app-shell">
+    <main id="screen-root" class="screen-root" aria-live="polite"></main>
+
+    <nav id="bottom-nav" class="bottom-nav-wrap" aria-label="Navegação principal">
+      <div class="bottom-dock">
+        <button class="dock-tab active" data-tab="home" type="button">
+          <span class="dock-home-svg" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+              <path d="M12 3.2 3 10.6h2.2V20h5.2v-5.6h3.2V20h5.2v-9.4H21L12 3.2z"/>
+            </svg>
+          </span>
+          <span>Início</span>
+        </button>
+
+        <button class="dock-tab" data-tab="vaccines" type="button">
+          <img src="/assets/ic_ref_vaccines.png" alt="" class="dock-icon" />
+          <span>Vacinas</span>
+        </button>
+
+        <div class="dock-center-spacer"></div>
+
+        <button class="dock-tab" data-tab="savings" type="button">
+          <img src="/assets/ic_ref_savings.png" alt="" class="dock-icon" />
+          <span>Poupança</span>
+        </button>
+
+        <button class="dock-tab" data-tab="profile" type="button">
+          <img src="/assets/ic_ref_profile.png" alt="" class="dock-icon" />
+          <span>Perfil</span>
+        </button>
+
+        <button id="center-plus-btn" class="center-plus-btn" type="button" aria-label="Registrar agora">
+          <span>+</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-card" class="modal-card"></div>
+  </div>
+
+  <!-- App PIN Lock Overlay -->
+  <div id="lock-overlay" class="lock-overlay hidden"></div>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="/db.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

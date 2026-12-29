@@ -1,0 +1,19 @@
+{
+  "name": "Athilla — Meu Pequeno Universo",
+  "short_name": "Athilla",
+  "description": "Acompanhamento completo, diário de memórias, rotina, saúde, vacinas e backup local do bebê Athilla.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#00103D",
+  "theme_color": "#00103D",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/assets/img_athilla_icon_1798504016496.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
